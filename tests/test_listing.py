@@ -164,8 +164,8 @@ class Listing(unittest.TestCase):
         link = heading.all('a')[0]
         self.assertEqual(link.text(), 'Property details')
         self.assertEqual(link.attrs.get('aria-label', link.text()), 'Property details')
-        self.assertFalse(any('$499,000' in a.text() for a in page.all('a')), 'Price is not linked')
-        self.assertIn('$499,000', heading.text())
+        self.assertFalse(any('$519,000' in a.text() for a in page.all('a')), 'Price is not linked')
+        self.assertIn('$519,000', heading.text())
         self.assertEqual(link.attrs['href'], '#details', 'Native anchor fallback preserved')
         self.assertEqual(page.all('h2')[0], heading)
 
@@ -300,21 +300,10 @@ class Listing(unittest.TestCase):
             header = page.all('header')[0]
             self.assertIn('323 Colonial Dr', header.text())
             self.assertIn('Berkeley Springs, WV 25411', header.text())
-            self.assertIn('Liz McDonald', header.text())
-            self.assertIn('Dandridge Realty Group LLC', header.text())
-            self.assertIn('tel:+13048851547', [a.attrs.get('href') for a in page.all('a')])
-            listing_links = [a for a in header.all('a') if a.text() == 'Questions & tours']
-            self.assertEqual(len(listing_links), 1)
-            link = listing_links[0]
-            self.assertEqual(link.attrs['href'], 'https://search.soldvawv.com/search/detail/270760671')
-            self.assertEqual(link.attrs['aria-label'], 'Questions & tours through Dandridge Realty Group')
-            self.assertNotIn('target', link.attrs, 'Keep same-tab navigation')
             self.assertNotIn('redfin', (ROOT / file).read_text().lower())
-            self.assertIn('Liz McDonald', page.text())
-            self.assertIn('Dandridge Realty Group LLC', page.text())
-            self.assertNotRegex((ROOT / file).read_text(), r'floorplans\.html|brochure\.html|sale-prep\.html|brightmls\.com|plan-main|plan-second|paint-colors')
+            self.assertNotRegex((ROOT / file).read_text(), r'floorplans\.html|brochure\.html|sale-prep\.html|brightmls\.com|soldvawv\.com|plan-main|plan-second|paint-colors')
         text = Page('index.html').root.text()
-        for fact in ['$499,000', '2,081', '2.90', '2008', 'October 8, 2026','WVMO2008198', '2 full', '1 half']:
+        for fact in ['$519,000', '2,081', '2.90', '2008', 'December 12, 2026', 'WVMO2008198', '2 full', '1 half']:
             self.assertIn(fact, text)
 
     def test_square_footage_without_grade_qualifier(self):
@@ -331,14 +320,18 @@ class Listing(unittest.TestCase):
     def test_compact_facts_grouping(self):
         page = Page('index.html').root
         price = next(h for h in page.all('h2') if h.cls('price'))
-        self.assertLess(price.text().index('$499,000'), price.text().index('Property details'))
+        self.assertLess(price.text().index('$519,000'), price.text().index('Property details'))
         actions = next(d for d in page.all('div') if d.cls('summary-actions'))
         status = next(p for p in actions.all('p') if p.cls('listing-status'))
-        self.assertEqual(status.text(), 'Under Contract')
+        self.assertEqual(status.text(), 'Sold')
         details = next(dl for dl in page.all('dl') if dl.cls('detail-grid'))
         values = dict(zip((dt.text() for dt in details.all('dt')),
                           (dd.text() for dd in details.all('dd'))))
-        self.assertEqual(values['Listing status'], 'Under Contract')
+        self.assertEqual(values['Sale price'], '$519,000')
+        self.assertEqual(values['Listing status'], 'Sold · November 18, 2026')
+        self.assertNotIn('$499,000', page.text())
+        self.assertNotIn('Asking price', page.text())
+        self.assertNotIn('Under Contract', page.text())
         self.assertNotIn('Active', page.text())
         self.assertNotIn('Open house', page.text())
         self.assertNotIn('October 10', page.text())
@@ -346,30 +339,21 @@ class Listing(unittest.TestCase):
         self.assertNotIn('Expected on market', page.text())
         self.assertNotIn('Coming Soon', page.text())
 
-    def test_inline_brokerage_contacts_on_both_pages(self):
+    def test_brokerage_contacts_removed_after_sale(self):
         for filename in ('index.html', 'gallery.html'):
             page = Page(filename).root
             header = page.all('header')[0]
-            self.assertFalse(header.all('details'), 'Contact must not require opening a disclosure')
-            contact = next(d for d in header.all('div') if d.cls('header-contact'))
-            self.assertEqual(contact.attrs['aria-label'], 'Listing agent contact')
-            for detail in ('Liz McDonald', 'Dandridge Realty Group LLC'):
-                self.assertEqual(header.text().count(detail), 1, 'Do not duplicate agent identity')
-            links = contact.all('a')
-            self.assertEqual(len(links), 2, 'Only phone and questions/tours actions')
-            self.assertEqual(links[0].attrs['href'], 'tel:+13048851547')
-            self.assertEqual(links[0].text(), '(304) 885-1547')
-            self.assertEqual(links[0].attrs['aria-label'], 'Call Dandridge office at (304) 885-1547')
-            self.assertEqual(links[1].text(), 'Questions & tours')
-            self.assertFalse(contact.all('button'), 'Contact uses native links, no integration')
-            for removed in ('See in person', 'View public listing', 'Email Liz'):
-                self.assertNotIn(removed, header.text())
+            self.assertFalse(header.all('details'))
+            self.assertFalse([d for d in header.all('div') if d.cls('header-contact') or d.cls('contact-actions')])
+            self.assertFalse([a for a in page.all('a') if a.attrs.get('href', '').startswith('tel:')])
+            for removed in ('Liz McDonald', 'Dandridge Realty Group LLC', '(304) 885-1547', 'Questions & tours',
+                            'See in person', 'View public listing', 'Email Liz'):
+                self.assertNotIn(removed, page.text())
             self.assertNotRegex(page.text().lower(), r'michelle|283-8640|885-7645|fast response')
         printed = next(p for p in Page('index.html').root.all('p') if p.cls('print-contact'))
         self.assertEqual(printed.parent.tag, 'footer')
-        self.assertIn('Liz McDonald · Listing agent', printed.text())
-        self.assertIn('(304) 885-1547', printed.text())
-        self.assertEqual(printed.all('a')[0].attrs['href'], 'tel:+13048851547')
+        self.assertIn('https://323colonial.github.io/', printed.text())
+        self.assertEqual([a.attrs['href'] for a in printed.all('a')], ['https://323colonial.github.io/'])
 
     def test_only_essential_disclosures_remain(self):
         for filename in ('index.html', 'gallery.html'):
@@ -380,8 +364,8 @@ class Listing(unittest.TestCase):
                             'confirm availability', 'may differ', 'not a live feed',
                             'not a direct agent line', 'Not field-measured']:
                 self.assertNotIn(removed, text, filename)
-            self.assertEqual(text.count('October 8, 2026'), 1, 'Only footer carries listing date')
-            self.assertIn('Listing information as of October 8, 2026.', text)
+            self.assertEqual(text.count('December 12, 2026'), 1, 'Only footer carries listing date')
+            self.assertIn('Listing information as of December 12, 2026.', text)
             notes = [s.text() for s in page.all('span') if s.cls('photo-note')]
             expected = ['Conceptual basement plan — not existing finished space.']
             self.assertEqual(notes, expected)

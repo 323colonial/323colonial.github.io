@@ -61,12 +61,12 @@ try {
     // Anchor clearance must match only the bars that actually remain pinned.
     if (height <= 500) check(parseFloat(win.getComputedStyle(doc.documentElement).scrollPaddingTop) <= header.height + 24 + .01,
       `${label}: short-screen anchor clearance excludes facts`);
-    const call = doc.querySelector('.contact-actions a[href^="tel:"]');
-    call.focus();
+    const home = doc.querySelector('.property-identity a');
+    home.focus();
     await settle(win);
-    const target = call.getBoundingClientRect();
-    check(target.height >= 24 && call.contains(doc.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)),
-      `${label}: brokerage call is reachable`);
+    const target = home.getBoundingClientRect();
+    check(target.height >= 24 && home.contains(doc.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)),
+      `${label}: header home link is reachable`);
   }
 } catch (error) { check(false, error.message); }
 document.querySelector('#results').textContent = results.join('\n');

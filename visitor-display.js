@@ -56,7 +56,7 @@
     busy = false;
   }
   function size() {
-    const height = ['.masthead', '.listing-summary', '.analytics-notice'].reduce((sum, selector) =>
+    const height = ['.masthead', '.listing-summary'].reduce((sum, selector) =>
       sum + (document.querySelector(selector)?.getBoundingClientRect().height || 0), 0);
     const chrome = `${height}px`;
     if (panes.dataset.slide && hero.style.getPropertyValue('--visitor-chrome') !== chrome) cancel();
@@ -191,7 +191,7 @@
   document.addEventListener('visibilitychange', sync);
   new MutationObserver(sync).observe(document.body, {subtree: true, attributes: true, attributeFilter: ['open']});
   const observer = new ResizeObserver(() => { size(); sync(); });
-  for (const selector of ['.masthead', '.listing-summary', '.analytics-notice']) {
+  for (const selector of ['.masthead', '.listing-summary']) {
     const element = document.querySelector(selector);
     if (element) observer.observe(element);
   }

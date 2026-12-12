@@ -8,8 +8,6 @@ const ids = page => page.locator(panes).evaluateAll(nodes => nodes.map(n => Numb
 async function ready(page, route = '/') {
   await page.goto(route);
   await expect(page.locator(panes)).toHaveCount(3);
-  // Virtual time jumps past the notice's real-time collapse; keep motion geometry stable.
-  await page.locator('.analytics-notice').evaluate(node => node.remove());
   await page.clock.runFor(100);
 }
 async function tick(page) {

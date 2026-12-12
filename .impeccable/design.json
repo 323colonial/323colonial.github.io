@@ -210,14 +210,6 @@
   },
   "components": [
     {
-      "name": "Inline listing contact",
-      "kind": "custom",
-      "refersTo": "inline-contact",
-      "description": "Single-spaced agent/brokerage above one native phone | Questions & tours row; 24px minimum link targets.",
-      "html": "<div class=\"ds-header\"><div class=\"ds-contact\" role=\"group\" aria-label=\"Listing agent contact\"><p><strong>Liz McDonald</strong></p><p>Dandridge Realty Group LLC</p><div class=\"ds-actions\"><a href=\"tel:+13048851547\" aria-label=\"Call Dandridge office at (304) 885-1547\">(304) 885-1547</a><span aria-hidden=\"true\">|</span><a href=\"https://search.soldvawv.com/search/detail/270760671\" aria-label=\"Questions & tours through Dandridge Realty Group\">Questions &amp; tours</a></div></div></div>",
-      "css": ".ds-header { background: var(--mahogany, #593a32); color: var(--paper, #f0ece2); padding: 8px 40px; } .ds-contact { min-width: 0; width: fit-content; max-width: 100%; font: 13px/1.35 Arial, sans-serif; text-align: right; overflow-wrap: anywhere; } .ds-contact p { margin: 0; } .ds-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 8px; } .ds-actions a { display: inline-flex; align-items: center; min-height: 24px; color: inherit; text-decoration: underline; text-underline-offset: .2em; } .ds-actions a:focus-visible { outline: 3px solid var(--paper, #f0ece2); outline-offset: 0; } @media (max-width: 800px) { .ds-header { padding: 8px 20px; } .ds-contact { text-align: left; } .ds-actions { justify-content: flex-start; } }"
-    },
-    {
       "name": "All photos link",
       "kind": "button",
       "refersTo": "gallery-link",
@@ -230,7 +222,7 @@
       "kind": "custom",
       "refersTo": "docking-facts",
       "description": "Price/status excerpt from the docking facts bar; static panel preview.",
-      "html": "<div class=\"ds-facts\"><p class=\"ds-price\">$499,000</p><p class=\"ds-status\">Under Contract</p></div>",
+      "html": "<div class=\"ds-facts\"><p class=\"ds-price\">$519,000</p><p class=\"ds-status\">Sold</p></div>",
       "css": ".ds-facts { padding: 10px 40px; background: var(--paper, #f0ece2); color: var(--ink, #252d29); border-bottom: 1px solid var(--cedar, #8b523c); font-family: Arial, sans-serif; } .ds-price { font-size: 30px; line-height: 1.2; font-weight: 700; margin: 0 0 4px; font-variant-numeric: tabular-nums; } .ds-status { font-size: 13px; line-height: 1.35; margin: 0; color: var(--mahogany, #593a32); } @media (max-width: 800px) { .ds-facts { padding: 8px 20px; } .ds-price { font-size: 25px; } }"
     },
     {

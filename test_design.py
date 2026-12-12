@@ -18,7 +18,6 @@ REQUIRED_TOKENS = (
 )
 REQUIRED_COMPONENTS = (
     ".masthead",
-    ".header-contact",
     ".button",
     ".media-record",
     ".detail-grid",

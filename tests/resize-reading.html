@@ -10,7 +10,6 @@ const results = [];
 const check = (ok, name) => results.push(`${ok ? 'PASS' : 'FAIL'}: ${name}`);
 await new Promise(resolve => { frame.onload = resolve; frame.src = '../index.html'; });
 const doc = frame.contentDocument, win = frame.contentWindow;
-doc.querySelector('.analytics-notice').dispatchEvent(new win.Event('pointerenter'));
 const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise(resolve => win.requestAnimationFrame(resolve));
 };
@@ -144,19 +143,6 @@ try {
   await resize(390, 844);
   check(Math.abs(doc.documentElement.scrollHeight - win.innerHeight - win.scrollY) < 2, 'page bottom stays at bottom');
 
-  // Same compensated removal used by the independent privacy-notice feature.
-  const notice = doc.querySelector('.analytics-notice');
-  notice.hidden = false;
-  win.layoutStories();
-  await seek(3.75);
-  const noticeHeight = notice.getBoundingClientRect().height;
-  notice.hidden = true;
-  nativeScroll(0, win.scrollY - noticeHeight);
-  await settle();
-  const beforeCollapseResize = position();
-  await resize(430, 844);
-  check(Math.abs(position() - beforeCollapseResize) < .01, 'notice collapse does not leave stale story coordinates for next resize');
-
   await seek(3.75);
   reset();
   frame.style.width = '390px';
@@ -188,7 +174,6 @@ try {
     const media = mode === 'reduced motion' ? `<script>const nativeMedia = matchMedia; window.matchMedia = q => nativeMedia(q === '(prefers-reduced-motion: reduce)' ? '(min-width: 0px)' : q);<\/script>` : '';
     await new Promise(resolve => { extra.onload = resolve; extra.srcdoc = source.replace('<head>', `<head><base href="${new URL('../', location.href)}">${media}`); });
     const w = extra.contentWindow, d = extra.contentDocument;
-    d.querySelector('.analytics-notice').dispatchEvent(new w.Event('pointerenter'));
     const wait = async () => { for (let i = 0; i < 4; i++) await new Promise(r => w.requestAnimationFrame(r)); };
     await d.fonts.ready;
     await wait();

@@ -7,7 +7,7 @@ import { textContent } from 'domutils';
 
 const origin = 'https://323colonial.github.io/';
 const pages = [
-  ['index.html', '', '323 Colonial Dr · Berkeley Springs, WV · $499,000',
+  ['index.html', '', '323 Colonial Dr · Berkeley Springs, WV · Sold · $519,000',
     'Explore 323 Colonial Dr in Berkeley Springs, WV: a 2-bedroom mountain home with 2 full baths, 1 half bath, a screened porch and an open deck.'],
   ['gallery.html', 'gallery.html', 'Photos · 323 Colonial Dr · Berkeley Springs, WV',
     'Explore 65 views of 323 Colonial Dr in Berkeley Springs, WV, including one labeled conceptual basement plan — not existing finished space.'],
@@ -56,7 +56,6 @@ for (const [file, route, title, description] of pages) {
 test('publish allowlist contains exactly required buyer files, never repository/private records', () => {
   assert.ok(existsSync('scripts/publish-files.txt'), 'explicit publish allowlist missing');
   const files = readFileSync('scripts/publish-files.txt', 'utf8').trim().split('\n');
-  const modules = ['analytics-core.mjs', 'vendor/posthog-1.438.1.mjs', 'vendor/posthog-LICENSE'];
   const emailAssets = ['assets/email/323-colonial-hero-small.gif'];
   // Seasonal inventory is derived from the manifest the homepage names, never a hand list:
   // every generated frame of every tier, for photos that are in the hero or narrative.
@@ -78,18 +77,14 @@ test('publish allowlist contains exactly required buyer files, never repository/
     }
   }
   assert.ok(seasons.length > 0);
-  const expected = ['index.html', 'gallery.html', 'listing.css', 'gallery.js', 'listing.js', 'visitor-display.js', 'seasonal-hero.js', 'analytics.mjs', ...modules, manifestPath, ...seasons, ...emailAssets];
-  const analytics = readFileSync('analytics.mjs', 'utf8');
-  assert.ok(analytics.includes("from './analytics-core.mjs'"));
-  assert.ok(analytics.includes("import('./vendor/posthog-1.438.1.mjs')"));
-  assert.match(readFileSync('vendor/posthog-LICENSE', 'utf8'), /MIT License/);
+  const expected = ['index.html', 'gallery.html', 'listing.css', 'gallery.js', 'listing.js', 'visitor-display.js', 'seasonal-hero.js', manifestPath, ...seasons, ...emailAssets];
   for (let n = 1; n <= 73; n++) {
     if ([40, 62, 63, 68, 69, 70, 71, 72].includes(n)) continue; // colonial-rp8: pruned from the site
     for (const suffix of ['', '-small']) expected.push(`assets/listing/${String(n).padStart(2, '0')}${suffix}.webp`);
   }
   assert.deepEqual([...files].sort(), expected.sort());
   // Frames are reached through the manifest, which the homepage script tag names.
-  const referenced = new Set(['index.html', 'gallery.html', ...modules, ...seasons, ...emailAssets]);
+  const referenced = new Set(['index.html', 'gallery.html', ...seasons, ...emailAssets]);
   for (const [file] of pages) {
     const doc = parseDocument(readFileSync(file, 'utf8'));
     for (const node of selectAll('[href], [src], [srcset], [data-manifest], meta[property="og:image"]', doc)) {

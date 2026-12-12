@@ -39,7 +39,7 @@ for (const route of ['index', 'gallery']) {
           parseFloat(css.outlineWidth) >= 2 && contrast(css.outlineColor, background(element.parentElement)) >= 3,
           `focus contrast: ${element.textContent.trim()}`);
       };
-      for (const link of doc.querySelectorAll('.masthead a, .contact-actions a')) {
+      for (const link of doc.querySelectorAll('.masthead a')) {
         if (link.getBoundingClientRect().width) checkFocus(link);
       }
       win.scrollTo(0, 500);

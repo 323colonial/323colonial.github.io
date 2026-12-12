@@ -42,11 +42,9 @@ Photo identifiers remain stable even when a photograph leaves the catalog. Gaps 
 
 One image is a **conceptual basement plan, not existing finished space**. The site preserves that distinction in its caption and accessible description.
 
-### Contact and print
+### Print
 
-The header keeps the listing agent and brokerage visible, with a telephone link and a **Questions & tours** link to the brokerage’s public listing. The website does not collect inquiries itself or promise an instant tour booking.
-
-The homepage also has a print layout intended as a one-page property handout. It keeps the original opening photograph, introductory paragraph, property facts, contact information, and listing date. The gallery provides the fuller printable photo collection.
+Brokerage contact and tour links were removed after the sale. The homepage retains a print layout intended as a one-page property handout: it keeps the original opening photograph, introductory paragraph, property facts, site URL, and listing date. The gallery provides the fuller printable photo collection.
 
 ## Seasonal imagery
 
@@ -105,23 +103,7 @@ The build regenerates all small seasonal frames. The check validates inventory a
 
 ## Analytics and privacy
 
-The website uses PostHog to measure visits, photo and property-detail interest, estimated engagement, contact-link clicks, and interaction heatmaps. It also includes a separate Cloudflare Web Analytics integration.
-
-The PostHog implementation limits collection in several ways:
-
-- A random first-party identifier represents a **browser, not a verified person**. Its cookie expires 90 days after creation rather than renewing indefinitely.
-- Global Privacy Control, Do Not Track, and a saved opt-out prevent PostHog collection. Local previews and unsupported routes are excluded.
-- General automatic event capture, session replay, and person profiles are disabled. Heatmaps contain pointer coordinates, not video recordings or form contents.
-- The event sanitizer excludes raw query strings, raw referrers, contact addresses, and page text. Source and campaign labels come from a fixed set.
-- The documented account configuration adds approximate country, region, and city while discarding client IP from stored analytics. Providers still receive IP addresses when handling network requests; this is not a promise of anonymous transport or no provider logs.
-
-The **Privacy and opt-out** disclosure remains available near the footer. Its button stops future PostHog collection in that browser and clears the site’s analytics identifier; it does not erase records already delivered to the service. Cloudflare analytics remains separate.
-
-The page can hide the brief notice below the header after ten seconds in a visible tab. A separate 30-day cookie remembers that dismissal. Dismissing the notice does not grant consent or change tracking preferences.
-
-The site’s disclosure states that PostHog processes events in its US Cloud and retains them for a rolling year. It also commits the owner to stopping collection and deleting analytics after the sale. These are operating commitments, not actions this repository performs automatically. Counts should be read as browsers, visits, and clicks—not people, inquiries, or completed tours.
-
-See [Buyer analytics](docs/analytics.md) for the event definitions, privacy controls, reporting caveats, and account-verification history.
+PostHog and Cloudflare Web Analytics (along with the analytics notice, cookies, and privacy opt-out disclosure) were removed after the house sold. The public pages load no analytics scripts or third-party trackers.
 
 ## Building and publishing
 
@@ -165,10 +147,9 @@ The [walkthrough guide](docs/walkthrough.md) covers local inspection, controls, 
 | --- | --- |
 | [`index.html`](index.html), [`gallery.html`](gallery.html) | The two buyer-facing pages |
 | [`listing.css`](listing.css) | Shared styling, responsive layouts, and print rules |
-| [`listing.js`](listing.js), [`gallery.js`](gallery.js) | Narrative enhancement, dialogs, photo viewing, and notice behavior |
+| [`listing.js`](listing.js), [`gallery.js`](gallery.js) | Narrative enhancement, dialogs, and photo viewing |
 | [`visitor-display.js`](visitor-display.js) | The rotating three-photo opening composition |
 | [`seasonal-hero.js`](seasonal-hero.js) | Shared seasonal animation for the opening display and narrative |
-| [`analytics.mjs`](analytics.mjs), [`analytics-core.mjs`](analytics-core.mjs) | Analytics initialization, privacy gates, event policy, and sanitization |
 | [`assets/listing/`](assets/listing/), [`assets/seasons-next/`](assets/seasons-next/) | Listing images, seasonal frames, and their source records or manifests |
 | [`scripts/`](scripts/) | Content generation, image processing, staging, and experimental authoring tools |
 | [`walkthrough/`](walkthrough/), [`assets/walkthrough/`](assets/walkthrough/) | The unpublished 3D viewer and its prepared assets |

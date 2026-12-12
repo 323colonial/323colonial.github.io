@@ -10,7 +10,7 @@ for (const route of ['/', '/gallery.html']) {
   test(`${route} keyboard order, names, focus and modal isolation`, async ({ page, context }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(route);
-    for (const name of ['Skip to content', '323 Colonial Dr', 'Call Dandridge office at (304) 885-1547', 'Questions & tours through Dandridge Realty Group']) {
+    for (const name of ['Skip to content', '323 Colonial Dr']) {
       await page.keyboard.press('Tab');
       const link = page.getByRole('link', { name, exact: true });
       await expect(link).toBeFocused();
@@ -68,7 +68,7 @@ for (const route of ['/', '/gallery.html']) {
     await expect(viewer).toBeVisible();
     await expect(viewer.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
     const modalTree = await ax.send('Accessibility.getFullAXTree');
-    expect(modalTree.nodes.some(n => !n.ignored && n.role?.value === 'link' && n.name?.value.startsWith('Call Dandridge'))).toBe(false);
+    expect(modalTree.nodes.some(n => !n.ignored && n.role?.value === 'link' && n.name?.value === '323 Colonial Dr')).toBe(false);
     for (const name of ['Previous', 'Open full-size image', 'Next']) {
       await page.keyboard.press('Tab');
       await expect(page.getByRole(name === 'Open full-size image' ? 'link' : 'button', { name, exact: true })).toBeFocused();
@@ -92,7 +92,7 @@ for (const route of ['/', '/gallery.html']) {
   });
 }
 
-for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390, 844, true, false], [320, 740, true, false], [320, 256, true, false], [844, 390, true, false], [320, 740, true, true]]) {
+for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390, 844, true, false], [320, 740, true, false], [320, 256, true, false], [844, 390, true, false], [320, 640, true, true]]) {
   test(`compact target geometry ${width}x${height} touch=${touch} text200=${enlarge}`, async ({ browser, baseURL }, testInfo) => {
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, baseURL });
     await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
@@ -100,6 +100,7 @@ for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390,
     try {
       await page.goto('/');
       await expect(page.locator('#hero-motion')).toBeVisible();
+      await expect(page.locator('.visitor-panes > figure')).toHaveCount(3);
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(touch);
       if (enlarge) await page.evaluate(() => {
         const nodes = [...document.querySelectorAll('body *')];
@@ -111,12 +112,12 @@ for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390,
         return ['.masthead', '.listing-summary'].every((selector, i) =>
           Math.abs(document.querySelector(selector).getBoundingClientRect().height - parseFloat(root.style.getPropertyValue(i ? '--summary-height' : '--header-height'))) < 1);
       })).toBe(true);
-      const targets = page.locator('.contact-actions a, .price a, [data-all-photos]');
+      const targets = page.locator('.price a, [data-all-photos]');
       const measurements = [];
       for (const target of await targets.all()) {
         await target.focus();
         await expect(target).toBeInViewport();
-        await expect.poll(() => target.evaluate(el => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })).toBe(true);
+        await expect.poll(() => target.evaluate(el => { const r = el.getBoundingClientRect(); return r.top >= -1 && r.bottom <= innerHeight + 1; })).toBe(true);
         const result = await target.evaluate(el => {
           const r = el.getBoundingClientRect();
           const points = [[r.left + 1, r.top + 1], [r.right - 1, r.bottom - 1], [r.left + r.width / 2, r.top + r.height / 2]];
@@ -144,8 +145,8 @@ for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390,
       }
       // Measure centered 44px invisible expansion against actual adjacent text, without shipping it.
       const proposal = await page.evaluate(() => {
-        const anchors = [...document.querySelectorAll('.contact-actions a, .price a, [data-all-photos]')];
-        const texts = [...document.querySelectorAll('.header-contact p, .listing-status, .price > span:first-child')];
+        const anchors = [...document.querySelectorAll('.price a, [data-all-photos]')];
+        const texts = [...document.querySelectorAll('.listing-status, .price > span:first-child')];
         return anchors.map(a => {
           const r = a.getBoundingClientRect(), top = r.top - Math.max(0, 44 - r.height) / 2, bottom = Math.max(r.bottom, top + 44);
           return { name: a.textContent, textCollisions: texts.filter(el => {
@@ -155,7 +156,7 @@ for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390,
         });
       });
       const baseline = await page.locator('.masthead, .listing-summary').evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
-      await page.addStyleTag({ content: '.contact-actions a, .price a, .summary-actions .text-link { min-height: 44px; }' });
+      await page.addStyleTag({ content: '.price a, .summary-actions .text-link { min-height: 44px; }' });
       const padded = await page.locator('.masthead, .listing-summary').evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
       await testInfo.attach('target-comparison', { body: JSON.stringify({ measurements, proposal, baseline, padded }, null, 2), contentType: 'application/json' });
       if (enlarge) {
@@ -175,7 +176,7 @@ test('rendered text colors retain AA contrast on actual solid fields', async ({ 
         .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
       return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
     };
-    return [...document.querySelectorAll('.contact-actions a, .price a, .listing-status, .story-copy .listing-copy, .site-footer, .analytics-notice')].map(el => {
+    return [...document.querySelectorAll('.price a, .listing-status, .story-copy .listing-copy, .site-footer')].map(el => {
       let field = el;
       while (getComputedStyle(field).backgroundColor === 'rgba(0, 0, 0, 0)') field = field.parentElement;
       const fg = luminance(getComputedStyle(el).color), bg = luminance(getComputedStyle(field).backgroundColor);

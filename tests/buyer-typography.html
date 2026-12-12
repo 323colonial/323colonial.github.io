@@ -24,8 +24,8 @@ try {
       check(essential.length && essential.every(element => size(element) >= 13 && size(element) <= 14), `${label}: essential text 13–14px`);
       check([...doc.querySelectorAll('.scroll-cue, .site-footer')].every(element => size(element) === 12), `${label}: counters/footer remain 12px`);
       const header = doc.querySelector('.masthead').getBoundingClientRect();
-      const showing = doc.querySelector('.contact-actions').getBoundingClientRect();
-      check(showing.left >= 0 && showing.right <= width && showing.height >= 24, `${label}: contact links fit`);
+      const home = doc.querySelector('.property-identity a').getBoundingClientRect();
+      check(home.left >= 0 && home.right <= width && home.height >= 24, `${label}: header home link fits`);
       check(Math.abs(parseFloat(doc.documentElement.style.getPropertyValue('--header-height')) - header.height) < 1, `${label}: measured header offset`);
       if (route === 'index') {
         doc.querySelector('.site-footer').scrollIntoView();
@@ -55,10 +55,10 @@ try {
         const note = doc.querySelector('#photo-31 .photo-note');
         check(note.scrollWidth <= note.clientWidth, `${label}: concept disclosure wraps`);
       }
-      const call = doc.querySelector('.contact-actions a[href^="tel:"]');
-      call.focus();
-      const target = call.getBoundingClientRect();
-      check(call.contains(doc.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)), `${label}: brokerage call reachable`);
+      const homeLink = doc.querySelector('.property-identity a');
+      homeLink.focus();
+      const target = homeLink.getBoundingClientRect();
+      check(homeLink.contains(doc.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)), `${label}: header home link reachable`);
       check(doc.documentElement.scrollWidth <= width, `${label}: no horizontal overflow`);
     }
   }

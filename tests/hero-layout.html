@@ -22,10 +22,6 @@ for (const [width, height] of [[1440, 1000], [1376, 768], [1080, 768], [900, 844
   const masthead = doc.querySelector('.masthead');
   const summary = doc.querySelector('.listing-summary');
   check(box(summary).bottom <= height + 1 && box(summary).top >= box(masthead).bottom - 1, 'facts must remain visible between header and viewport bottom');
-  check(box(doc.querySelector('.analytics-notice')).height <= (width > 700 ? 36 : 60), 'analytics notice wastes vertical space');
-  const notice = doc.querySelector('.analytics-notice');
-  check(notice.hidden ? box(notice).height === 0 : box(notice.querySelector('a')).height >= 24, 'notice must collapse fully or retain privacy link target');
-  check(box(doc.querySelector('#analytics-privacy summary')).height >= 44, 'persistent privacy access too small');
   check(doc.querySelector('.hero-photo img').getAttribute('src') === 'assets/listing/01.webp', 'wrong hero');
   check(Math.abs(box(doc.querySelector('.hero-photo')).width - width) <= 1, 'hero not full width');
   check(doc.querySelectorAll('.listing-copy').length === 7, 'seven paragraphs missing');
@@ -55,26 +51,12 @@ for (const [width, height] of [[1440, 1000], [1376, 768], [1080, 768], [900, 844
   check(win.getComputedStyle(detailsLink).color === win.getComputedStyle(photosLink).color, 'peer fact actions must share link color');
   check([detailsLink, photosLink, doc.querySelector('.listing-status')].every(el => win.getComputedStyle(el).fontSize === '13px'), 'summary supporting text and links must share 13px size');
   check(box(doc.querySelector('.listing-status')).top >= box(photosLink).bottom, 'listing status must stay below photos link');
-  const contact = doc.querySelector('.header-contact');
-  check(!doc.querySelector('.masthead details'), 'contact must be inline, not a disclosure');
-  const panel = box(contact);
-  check(panel.left >= 0 && panel.right <= width && panel.bottom <= height, 'inline contact escapes viewport');
-  for (const action of contact.querySelectorAll('a')) {
-    const style = win.getComputedStyle(action);
-    check(box(action).height >= 24 && action.tabIndex === 0, 'contact link inaccessible');
-    check(style.textDecorationLine.includes('underline'), 'native link affordance missing');
-  }
-  const actions = [...contact.querySelectorAll('a')];
-  check(actions.length === 2, 'phone and questions/tours only');
-  check(Math.abs(box(actions[0]).top - box(actions[1]).top) < 1, 'phone and tours must share one row');
-  check(panel.width <= 260, 'contact block must stay compact');
-  check(actions.every(action => Math.abs(box(action).height - 24) < 1), 'contact links must use even 24px rows');
-  check(parseFloat(win.getComputedStyle(contact.querySelector('p')).lineHeight) < 18, 'name and brokerage must be single-spaced');
-  const link = contact.querySelector('a[href^="tel:"]');
+  check(!doc.querySelector('.header-contact') && !doc.querySelector('.contact-actions'), 'brokerage contact links removed');
+  const link = doc.querySelector('.property-identity a');
   link.focus();
   const target = box(link);
   check(doc.activeElement === link && win.getComputedStyle(link).outlineStyle !== 'none', 'focus invisible');
-  check(link.contains(doc.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)), 'contact hit target obscured');
+  check(link.contains(doc.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)), 'header link hit target obscured');
   if (width >= 900) {
     win.scrollTo({top: doc.querySelector('.hero-photo').offsetTop + box(doc.querySelector('.hero-photo')).height, behavior: 'instant'});
     await new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));

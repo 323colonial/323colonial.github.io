@@ -122,11 +122,10 @@ try {
       const borderHeight = parseFloat(win.getComputedStyle(section, '::before').height) || 0;
       const offset = padding + borderHeight + (width > 800 ? 0 : section.querySelector('.story-copy').getBoundingClientRect().height + 28);
       const slot = section.parentElement;
-      const flowTop = slot.getBoundingClientRect().bottom + win.scrollY - section.getBoundingClientRect().height;
-      const beginning = flowTop + offset - inset;
+      const beginning = () => slot.getBoundingClientRect().bottom + win.scrollY - section.getBoundingClientRect().height + offset - inset;
       const step = Math.max(240, height * .5);
       const seek = async position => {
-        win.scrollTo(0, beginning + step * position);
+        win.scrollTo(0, beginning() + step * position);
         await settle();
         const current = photos.findIndex(photo => !photo.inert);
         const dots = [...section.querySelectorAll('.photo-dots > span')];
@@ -215,7 +214,7 @@ try {
       await settle();
       // Native dialog focus restoration can move the viewport (notably Firefox).
       // Blur must resume the current scroll blend, not a pre-dialog photo index.
-      const position = Math.max(0, Math.min(photos.length - 1, (beforeBlur - beginning) / step));
+      const position = Math.max(0, Math.min(photos.length - 1, (beforeBlur - beginning()) / step));
       const progress = Math.floor(position) + Math.max(0, (position % 1 - .5) * 2);
       check(Math.abs(win.scrollY - beforeBlur) < 1 && photos.every((photo, i) =>
         Math.abs(opacity(photo) - Math.max(0, 1 - Math.abs(i - progress))) < .01),

@@ -12,7 +12,7 @@ test('buyer release checks include Python and Chromium, without unpublished tool
   assert.match(pkg.scripts['test:buyer'] || '', /test:buyer:python/);
   assert.match(pkg.scripts['test:buyer'] || '', /test:browser/);
   assert.match(pkg.scripts['test:buyer:python'] || '', /tests\/test_listing.py.*test_design.py/);
-  for (const file of ['analytics', 'analytics-runtime', 'seasonal-assets', 'seasonal-runtime', 'seo', 'site-structure', 'publishing', 'buyer-gate']) {
+  for (const file of ['seasonal-assets', 'seasonal-runtime', 'seo', 'site-structure', 'publishing', 'buyer-gate']) {
     assert.ok(pkg.scripts['test:buyer:node'].includes(`tests/${file}.test.mjs`), file);
   }
   assert.doesNotMatch(pkg.scripts['test:buyer:node'], /walkthrough|impeccable-tooling|\*/);
