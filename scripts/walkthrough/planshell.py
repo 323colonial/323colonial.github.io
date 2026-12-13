@@ -7,12 +7,12 @@ each side, so rooms close by construction and nothing is typed in by hand except
 rules below (heights, which doors stand open, which finish a room has).
 """
 import json, math, os
+from geom import CF, D as D0, EAVE, F2, H1, in_poly, poly_area2, yinv
 from hb import Wall, UP
 from parts import window, poly_window, door, casing, wbox
-import house
-from house import H1, F2, CF, EAVE, yinv
 
-PLAN = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "plan.json")))
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "plan.json"), encoding="utf-8") as _f:
+    PLAN = json.load(_f)
 OUTDOORS = ("Deck", "Screened Porch")                   # plan "rooms" that are not indoors
 
 # Plan correction: the scan boxes the hearth in as a chimney chase standing in the room.
@@ -26,18 +26,6 @@ PLAN["walls"] = [w for w in PLAN["walls"] if not (w["floor"] == "main" and all(-
 PLAN["walls"].append({"floor": "main", "poly": [[0.16, 9.9], [0.54, 9.9], [0.54, 16.9], [0.16, 16.9]]})
 # The scan missed the mudroom window (listing photograph 54, south wall).
 PLAN["windows"].append({"floor": "main", "poly": [[40.3, 26.9], [42.7, 26.9], [42.7, 27.3], [40.3, 27.3]]})
-D0 = 26.5                                               # house depth in drawn feet (roof maths)
-
-
-def in_poly(x, y, poly):
-    inside = False
-    j = len(poly) - 1
-    for i in range(len(poly)):
-        (xi, yi), (xj, yj) = poly[i], poly[j]
-        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
-            inside = not inside
-        j = i
-    return inside
 
 
 def room_at(floor, x, y):
@@ -274,6 +262,7 @@ def build(B):
         gin = "in2" if level == "upper" else "in"
         k = rule["kind"]
         if k == "slider":
+            import house
             house.slider(B, w, s0, s1, 6.8, open_lo=rule["open_lo"])
         elif k == "garage":
             w.hole(s0, s1, -0.5, 6.4)
@@ -353,9 +342,7 @@ def build(B):
         for (ya, yb, rise_south) in ((4.1, 10.0, False), (17.4, 23.3, True)):
             if lo - 0.1 <= ya and yb <= hi + 0.1:
                 sa, sb = ya - lo, yb - lo
-                za, zb = (zo + (sb - sa), zo) if not rise_south else (zo, zo + (sb - sa))
                 # taller toward the ridge
-                mid = (lo + hi) / 2
                 if not rise_south:
                     pts = [(sa, 8.7), (sb, 8.7), (sb, zo + (sb - sa)), (sa, zo)]
                 else:
@@ -395,7 +382,7 @@ def floors_and_ceilings(B):
         name, poly, fl = r["name"], r["poly"], r["floor"]
         if name in OUTDOORS:
             continue
-        area = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
+        area = poly_area2(poly)
         if area < 0:
             poly = poly[::-1]
         if fl == "main":
@@ -427,8 +414,7 @@ def floors_and_ceilings(B):
         if not names:
             return
         mat = "tile" if all("Bathroom" in n for n in names) else floor_mat(floor, [n for n in names if "Bathroom" not in n][0])
-        a = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
-        pts = poly if a > 0 else poly[::-1]
+        pts = poly if poly_area2(poly) > 0 else poly[::-1]
         z = (F2 if floor == "upper" else 0.0) - 0.004
         B.poly(mat, [(x, y, z) for x, y in pts], grp="in2" if floor == "upper" else "in", uvrot=floor == "main")
     for o in PLAN["doors"]:

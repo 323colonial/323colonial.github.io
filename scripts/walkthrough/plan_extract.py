@@ -8,9 +8,7 @@ outer face. The upper-floor scan is about 3% narrower than the main one and is f
 (inner faces of the two end walls, and the bath's south wall flush with the house wall).
 """
 import json, re, sys
-
-FT = 0.3048
-XF = {"main": (1.0, 28.8, 17.7), "upper": (69.1 / 67.2, 0.5 + 38.8 * 69.1 / 67.2, 13.3)}
+from geom import FT, PLAN_XF as XF
 
 
 def pts(s, floor):
@@ -21,24 +19,42 @@ def pts(s, floor):
 
 def section(v, name, nxt):
     i = v.find('<g id="%s"' % name)
-    return v[i:v.find('<g id="%s"' % nxt, i + 1)]
+    if i < 0:
+        raise ValueError(f"Missing SVG section: {name!r}")
+    j = v.find('<g id="%s"' % nxt, i + 1)
+    if j < 0:
+        raise ValueError(f"Missing SVG end marker: {nxt!r} after {name!r}")
+    return v[i:j]
 
 
-out = {"rooms": [], "walls": [], "doors": [], "windows": []}
-for floor, path in (("main", sys.argv[1]), ("upper", sys.argv[2])):
-    v = open(path).read()
-    names = {}
-    for rid, body in re.findall(r'class="note" data-room="([0-9a-f]+)">(.*?)</g></g></g>', v, re.S):
-        t = re.findall(r'<text style="font-size:0\.239px">([^<]+)</text>', body)
-        if t:
-            names[rid] = (names.get(rid, "") + " " + t[0]).strip()
-    for rid, body in re.findall(r'<g id="([0-9a-f]+)"[^>]*>(.*?)</g>', section(v, "roomShapes", "spiralStaircases"), re.S):
-        p = re.findall(r'points="([^"]+)"', body) or re.findall(r' d="([^"]+)"', body)
-        if p:
-            out["rooms"].append({"floor": floor, "name": names.get(rid, ""), "poly": pts(p[0], floor)})
-    for kind, a, b in (("walls", "walls", "doors"), ("doors", "doors", "windows"), ("windows", "windows", "footprint")):
-        for gid, body in re.findall(r'<g id="([^"]+)"[^>]*>(.*?)</g>', section(v, a, b), re.S):
-            p = re.findall(r'points="([^"]+)"', body)
+def extract(main_svg, upper_svg):
+    out = {"rooms": [], "walls": [], "doors": [], "windows": []}
+    for floor, path in (("main", main_svg), ("upper", upper_svg)):
+        with open(path, encoding="utf-8") as f:
+            v = f.read()
+        names = {}
+        for rid, body in re.findall(r'class="note" data-room="([0-9a-f]+)">(.*?)</g></g></g>', v, re.S):
+            t = re.findall(r'<text style="font-size:0\.239px">([^<]+)</text>', body)
+            if t:
+                names[rid] = (names.get(rid, "") + " " + t[0]).strip()
+        for rid, body in re.findall(r'<g id="([0-9a-f]+)"[^>]*>(.*?)</g>', section(v, "roomShapes", "spiralStaircases"), re.S):
+            p = re.findall(r'points="([^"]+)"', body) or re.findall(r' d="([^"]+)"', body)
             if p:
-                out[kind].append({"floor": floor, "poly": pts(p[0], floor)})
-json.dump(out, sys.stdout, separators=(",", ":"))
+                out["rooms"].append({"floor": floor, "name": names.get(rid, ""), "poly": pts(p[0], floor)})
+        for kind, a, b in (("walls", "walls", "doors"), ("doors", "doors", "windows"), ("windows", "windows", "footprint")):
+            for gid, body in re.findall(r'<g id="([^"]+)"[^>]*>(.*?)</g>', section(v, a, b), re.S):
+                p = re.findall(r'points="([^"]+)"', body)
+                if p:
+                    out[kind].append({"floor": floor, "poly": pts(p[0], floor)})
+    return out
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 2:
+        raise SystemExit("Usage: python3 plan_extract.py MAIN.svg UPPER.svg")
+    json.dump(extract(args[0], args[1]), sys.stdout, separators=(",", ":"))
+
+
+if __name__ == "__main__":
+    main()

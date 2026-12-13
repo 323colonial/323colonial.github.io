@@ -1,6 +1,6 @@
 """Reusable building parts (windows, doors, rails, cabinets) on top of hb.Builder."""
 import math
-from mathutils import Vector, Matrix
+from mathutils import Vector
 from hb import Wall, UP
 
 
@@ -109,9 +109,9 @@ def poly_window(B, w, pts, inside=1, grp_in=None, extrim="extrim"):
 
 
 def door(B, w, s0, s1, z1=6.75, swing=1, hinge="lo", angle=0.0, mat="oakdoor", mat_back=None, case=(1, -1),
-         case_mat="oak", grp=None, grp_back=None, z0=0.0, th=0.14, solid=None, glass=None):
+         case_mat="oak", grp=None, grp_back=None, z0=0.0, th=0.14):
     """Punch a door opening and hang a slab. swing: side it opens toward (+1 L, -1 R).
-    angle in degrees from closed. glass: optional (u0, u1, v0, v1) fraction of slab for a lite."""
+    angle in degrees from closed."""
     w.hole(s0, s1, z0, z1)
     for side in case:
         casing(B, w, s0, s1, z0, z1, side, mat=case_mat, sill=False, grp=grp if side > 0 else (grp_back or grp))
@@ -186,29 +186,37 @@ def cabinet_run(B, x0, y0, x1, y1, z0, z1, face, n, mat="oak", grp=None, drawers
         if face == "y+": ky1 -= k
         B.box("black", kx0, ky0, 0, kx1, ky1, zb, skip="z+z-", grp=grp)
     along_x = face[0] == "y"
+    neg = face[1] == "-"
     lo, hi = (x0, x1) if along_x else (y0, y1)
+    edge_coord = (y0 if neg else y1) if along_x else (x0 if neg else x1)
     wdt = (hi - lo) / n
     t = 0.06
+
+    def face_box(m, u0, u1, v0, v1, z_lo, z_hi, **bkw):
+        if along_x:
+            B.box(m, u0, v0, z_lo, u1, v1, z_hi, grp=grp, **bkw)
+        else:
+            B.box(m, v0, u0, z_lo, v1, u1, z_hi, grp=grp, **bkw)
+
     for i in range(n):
         a, b = lo + i * wdt + 0.04, lo + (i + 1) * wdt - 0.04
         zs = [(zb + 0.04, z1 - 0.04)]
         if drawers and base:
             zs = [(zb + 0.04, z1 - 0.62), (z1 - 0.55, z1 - 0.04)]
         for (c, e) in zs:
-            if along_x:
-                yy = y0 - t if face == "y-" else y1
-                B.box(mat, a, yy, c, b, yy + t, e, grp=grp)
-                B.box(mat, a + 0.22, yy - 0.012 if face == "y-" else yy + t, c + 0.22, b - 0.22, (yy if face == "y-" else yy + t + 0.012), e - 0.22, grp=grp) if e - c > 0.8 else None
-                if pulls:
-                    ky = yy - 0.05 if face == "y-" else yy + t
-                    B.box("brass", (a + b) / 2 - 0.04 if e - c < 0.8 else b - 0.14, ky, (c + e) / 2 - 0.04 if e - c < 0.8 else (c + 0.25 if not base else e - 0.33), ((a + b) / 2 + 0.04 if e - c < 0.8 else b - 0.06), ky + 0.05, ((c + e) / 2 + 0.04 if e - c < 0.8 else (c + 0.33 if not base else e - 0.25)), grp=grp, dens=6)
-            else:
-                xx = x0 - t if face == "x-" else x1
-                B.box(mat, xx, a, c, xx + t, b, e, grp=grp)
-                B.box(mat, xx - 0.012 if face == "x-" else xx + t, a + 0.22, c + 0.22, (xx if face == "x-" else xx + t + 0.012), b - 0.22, e - 0.22, grp=grp) if e - c > 0.8 else None
-                if pulls:
-                    kx = xx - 0.05 if face == "x-" else xx + t
-                    B.box("brass", kx, (a + b) / 2 - 0.04 if e - c < 0.8 else b - 0.14, (c + e) / 2 - 0.04 if e - c < 0.8 else (c + 0.25 if not base else e - 0.33), kx + 0.05, ((a + b) / 2 + 0.04 if e - c < 0.8 else b - 0.06), ((c + e) / 2 + 0.04 if e - c < 0.8 else (c + 0.33 if not base else e - 0.25)), grp=grp, dens=6)
+            v = edge_coord - t if neg else edge_coord
+            face_box(mat, a, b, v, v + t, c, e)
+            if e - c > 0.8:
+                pv0, pv1 = (v - 0.012, v) if neg else (v + t, v + t + 0.012)
+                face_box(mat, a + 0.22, b - 0.22, pv0, pv1, c + 0.22, e - 0.22)
+            if pulls:
+                kv = v - 0.05 if neg else v + t
+                is_drawer = e - c < 0.8
+                u0 = (a + b) / 2 - 0.04 if is_drawer else b - 0.14
+                u1 = (a + b) / 2 + 0.04 if is_drawer else b - 0.06
+                pz0 = (c + e) / 2 - 0.04 if is_drawer else (c + 0.25 if not base else e - 0.33)
+                pz1 = (c + e) / 2 + 0.04 if is_drawer else (c + 0.33 if not base else e - 0.25)
+                face_box("brass", u0, u1, kv, kv + 0.05, pz0, pz1, dens=6)
     if top:
         o = 0.08
         tx0, ty0, tx1, ty1 = x0, y0, x1, y1

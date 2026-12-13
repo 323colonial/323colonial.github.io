@@ -12,11 +12,12 @@ fits each camera to its photograph: the model's structural edges (room corners,
 ceiling lines, door and window openings) are projected into the image and the
 pose is nudged until they sit on image edges of the same orientation.
 """
-import math, os, time, json
+import math, os, time
 import numpy as np
 import bpy
 from mathutils import Vector
-from mathutils.bvhtree import BVHTree
+import geom
+from geom import build_bvh, ycal_array
 
 STRUCTURAL = {"paint", "paint_blue", "paint_salt", "paint_sage", "ceiling", "oakfloor", "carpet", "tile", "siding",
               "deck", "cedar", "fpstone", "walltile", "stone", "hearth"}
@@ -75,19 +76,13 @@ class Camera:
 
 
 def occluders(B):
-    verts, tris = [], []
-    for s in B.surfs:
-        if s.page == "fx":
-            continue
-        o = len(verts)
-        verts += [tuple(v) for v in s.verts]
-        tris += [(o + a, o + b, o + c) for a, b, c in s.tris]
-    return BVHTree.FromPolygons(verts, tris)
+    return build_bvh(B.surfs, predicate=lambda s: s.page != "fx")
 
 
 def planar(s):
     """Affine map from a surface's lightmap coordinates to (as-drawn) space, or None if it is curved."""
-    v0 = np.array([tuple(v) for v in getattr(s, "verts0", s.verts)], dtype=np.float64)
+    verts0 = getattr(s, "verts0", None)
+    v0 = np.array([tuple(v) for v in (s.verts if verts0 is None else verts0)], dtype=np.float64)
     lm = np.array(s.lm, dtype=np.float64)
     A = np.c_[np.ones(len(lm)), lm]
     coef, _, rank, _ = np.linalg.lstsq(A, v0, rcond=None)
@@ -99,13 +94,12 @@ def planar(s):
 # ---------------------------------------------------------------------------- pose refinement
 def blur(a, r):
     """Three box passes of radius r: close to a Gaussian, cheap with cumulative sums."""
+    span = 2 * r + 1
     for _ in range(3):
-        for ax in (0, 1):
-            pad = [(0, 0), (0, 0)]
-            pad[ax] = (r + 1, r)
-            c = np.cumsum(np.pad(a, pad, mode="edge"), axis=ax)
-            n = a.shape[ax]
-            a = (np.take(c, range(2 * r + 1, 2 * r + 1 + n), axis=ax) - np.take(c, range(0, n), axis=ax)) / (2 * r + 1)
+        c = np.cumsum(np.pad(a, ((r + 1, r), (0, 0)), mode="edge"), axis=0)
+        a = (c[span:] - c[:-span]) / span
+        c = np.cumsum(np.pad(a, ((0, 0), (r + 1, r)), mode="edge"), axis=1)
+        a = (c[:, span:] - c[:, :-span]) / span
     return a
 
 
@@ -224,7 +218,7 @@ def refine(B, cams, photo_dir, log=print, only=None, debug_dir=None):
                     for ox_ in (0, 1):
                         canvas[np.clip((v[ok] * H).astype(int) + oy_, 0, H - 1), np.clip((u[ok] * W).astype(int) + ox_, 0, W - 1)] = colr
             im = bpy.data.images.new("dbg", W, H)
-            im.pixels.foreach_set(np.dstack([canvas[::-1], np.ones((H, W))]).astype(np.float32).ravel())
+            im.pixels.foreach_set(np.dstack([canvas[::-1].astype(np.float32), np.ones((H, W), dtype=np.float32)]).ravel())
             im.filepath_raw = os.path.join(debug_dir, pid[:8] + ".png")
             im.file_format = "PNG"
             im.save()
@@ -260,7 +254,7 @@ def project(B, cams, photo_dir, out_dir, size, ycal, log=print, only=None, tune=
     log("photographs: %d (%d with a fitted pose)" % (len(views), sum(1 for v in views if v.id[:8] in tune)))
 
     pages = {}
-    ycal_v = np.vectorize(ycal, otypes=[np.float64])
+    ycal_v = ycal_array if ycal is geom.ycal else np.vectorize(ycal, otypes=[np.float64])
     done = skipped = rays = 0
     for s in B.surfs:
         # narrow pieces (rails, balusters, casings) keep their own material
@@ -284,7 +278,7 @@ def project(B, cams, photo_dir, out_dir, size, ycal, log=print, only=None, tune=
         aa = (np.arange(W_) + 0.5) / s.dens
         bb = (np.arange(H_) + 0.5) / s.dens
         P = O[None, None, :] + aa[None, :, None] * U[None, None, :] + bb[:, None, None] * V[None, None, :]
-        if hasattr(s, "verts0"):  # only hand-drawn surfaces need the plan calibration
+        if getattr(s, "verts0", None) is not None:  # only hand-drawn surfaces need the plan calibration
             P[..., 1] = ycal_v(P[..., 1])
         k = max(1, int(math.ceil(max(W_, H_) / 150.0)))
         Pc = P[k // 2::k, k // 2::k]
@@ -367,5 +361,6 @@ def project(B, cams, photo_dir, out_dir, size, ycal, log=print, only=None, tune=
         im.filepath_raw = os.path.join(out_dir, "photo_%s.png" % name)
         im.file_format = "PNG"
         im.save()
+        bpy.data.images.remove(im)
         log("photo atlas", name, "coverage %.1f%%" % (100 * (px[..., 3] > 0).mean()))
     return sorted(pages)

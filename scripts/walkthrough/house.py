@@ -8,21 +8,12 @@ main-floor level).
 """
 import math
 from mathutils import Vector
-from hb import Builder, Wall, UP
+from geom import (
+    BASE, BX, CF, D, EAVE, F2, GPK, GROUND_N, GW, H1, KNB, KNL, KS, NR,
+    RIDGE, SWX, SX0, SX1, SY0, SY1, W, Y_CAL, poly_area2, ycal, yinv,
+)
+from hb import Builder, Surf, Wall, UP
 from parts import wbox, casing, glazing, window, poly_window, door, rail, cabinet_run
-
-W, D, GW = 46.0, 26.5, 70.0      # house width, depth, west end of garage
-H1, F2, CF = 8.1, 9.1, 17.1      # main ceiling, loft floor, flat upper ceiling
-RIDGE = D / 2
-EAVE = 9.7                        # interior ceiling height at the outside wall face
-GPK = EAVE + RIDGE                # great-room cathedral runs to the ridge
-SX0, SX1, SY0, SY1 = 20.07, 24.1, 4.45, 12.77   # SX0 = east face of the wall above the kitchen (plan)   # stair well (x east/west, y bottom/top)
-SWX = 24.1                        # stair west wall, also the kitchen / closet line
-BX = 30.9                         # primary bedroom east wall
-KNL, KNB, KS = 4.93, 6.77, 20.9     # upper knee walls (drawn y): loft north, bedroom north, south
-NR = 14                           # risers
-GROUND_N = -1.6                   # grade at the front wall
-BASE = -9.6                       # walkout basement slab
 
 MATS = {
     # name: tex (basename in textures/), tile (ft per repeat), color (linear tint), rough, metal
@@ -122,16 +113,6 @@ MATS = {
 }
 
 
-def zc(y):
-    """Interior ceiling height under the 12:12 roof."""
-    return min(CF, EAVE + min(y, D - y))
-
-
-def zg(y):
-    """Great-room cathedral ceiling."""
-    return min(GPK, EAVE + min(y, D - y))
-
-
 def zr(y):
     """Top of roof."""
     return (EAVE + 1.0) + min(y, D - y)
@@ -157,38 +138,6 @@ def build():
     import planshell
     planshell.build(B)
     return B
-
-
-# Depth calibration against the vector floor plan published with the listing's
-# 3D tour (zillowstatic floor_map, in metres). The layout above was read off a
-# screenshot of that plan and sits within a few inches in x, but the house is
-# 27.4 ft deep outside, not 26.5, and interior walls land 0.5 to 0.9 ft further
-# south than drawn here. Rather than restate every literal, the finished model
-# is stretched in y through these (drawn, measured) pairs.
-Y_CAL = [(0.0, 0.0), (26.5, 27.4)]
-# One straight scale, deliberately: a piecewise stretch bends every sloped plane it
-# crosses (the cathedral ceiling no longer met the wall above the loft, leaving a dark
-# slot at the ridge). Hand-drawn pieces that must land on a measured line are placed with
-# yinv() instead.
-
-
-def ycal(y):
-    if y <= Y_CAL[0][0]:
-        return y
-    for (a, fa), (b, fb) in zip(Y_CAL, Y_CAL[1:]):
-        if y <= b:
-            return fa + (fb - fa) * (y - a) / (b - a)
-    return y + Y_CAL[-1][1] - Y_CAL[-1][0]
-
-
-def yinv(y):
-    """Measured y -> the y to draw at, so a piece placed from the photographs lands where it was measured."""
-    if y <= Y_CAL[0][1]:
-        return y
-    for (a, fa), (b, fb) in zip(Y_CAL, Y_CAL[1:]):
-        if y <= fb:
-            return a + (b - a) * (y - fa) / (fb - fa)
-    return y - (Y_CAL[-1][1] - Y_CAL[-1][0])
 
 
 def calibrate(B):
@@ -380,8 +329,7 @@ def kitchen(B):
 def prism(B, mat, poly, z0, z1, caps=False, **kw):
     """Vertical prism from a CCW (seen from above) plan polygon."""
     n = len(poly)
-    area = sum(poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1] for i in range(n))
-    if area < 0:
+    if poly_area2(poly) < 0:
         poly = poly[::-1]
     for i in range(n):
         a, b = poly[i], poly[(i + 1) % n]
@@ -391,11 +339,19 @@ def prism(B, mat, poly, z0, z1, caps=False, **kw):
         B.poly(mat, [(x, y, z0) for x, y in poly[::-1]], **kw)
 
 
-def can_light(B, x, y, z, r=0.25, grp=None):
+def can_light(B, x, y, z, r=0.25):
     B.poly("lampglow", [(x + r * math.cos(a), y + r * math.sin(a), z - 0.01) for a in [i * math.pi / 6 for i in range(12)]],
            flip=True, grp="fx")
     B.downlights[len(B.lights)] = r
     B.lights.append((x, y, z - 0.03, 1.0))     # below the visible aperture, emitting down only
+
+
+def sink_faucet(B, cx, cy, fx, fy, sx, sy, z=0.0, radii=(0.72, 0.55), grp=None):
+    """Undermount vanity basin and chrome faucet."""
+    r0, r1 = radii
+    B.lathe("porcelain", (cx, cy), [(r0, z + 2.875), (r1, z + 2.6), (0.1, z + 2.5)], n=16, grp=grp)
+    B.tube("chrome", (fx, fy, z + 2.87), (fx, fy, z + 3.25), 0.035, grp=grp)
+    B.tube("chrome", (fx, fy, z + 3.25), (sx, sy, z + 3.15), 0.03, grp=grp)
 
 
 def fireplace(B):
@@ -475,11 +431,9 @@ def baths_main(B):
     vx = 39.6
     cabinet_run(B, vx, y0, x1, y0 + 1.8, 0, 2.75, "y+", 5, top="granite", drawers=False)
     for cxv in (41.1, 43.9):
-        B.lathe("porcelain", (cxv, y0 + 0.9), [(0.72, 2.875), (0.55, 2.6), (0.1, 2.5)], n=16)
-        B.tube("chrome", (cxv, y0 + 0.2, 2.87), (cxv, y0 + 0.2, 3.25), 0.035)
-        B.tube("chrome", (cxv, y0 + 0.2, 3.25), (cxv, y0 + 0.6, 3.15), 0.03)
+        sink_faucet(B, cxv, y0 + 0.9, cxv, y0 + 0.2, cxv, y0 + 0.6)
     B.box("oak", vx + 0.3, y0, 3.3, 45.2, y0 + 0.08, 6.6)
-    B.quad("mirror", (vx + 0.55, y0 + 0.085, 3.55), (44.95, y0 + 0.085, 3.55), (44.95, y0 + 0.085, 6.35), (vx + 0.55, y0 + 0.085, 6.35), grp="fx")
+    B.quad("mirror", (vx + 0.55, y0 + 0.085, 3.55), (44.95, y0 + 0.085, 3.55), (44.95, y0 + 0.085, 6.35), (vx + 0.55, y0 + 0.085, 6.35), grp="fx", flip=True)
     B.solid_box(vx, y0, x1, y0 + 1.85, 0, 3)
     toilet(B, 34.65, 16.0, -math.pi / 2)           # tank on the east wall, facing west
     for x, y in ((36.5, 17.5), (41.5, 17.2), (44.0, 20.4)):
@@ -487,28 +441,26 @@ def baths_main(B):
     # ---- half bath, 5'0" x 5'10": small vanity north-east, w.c. south-east under the window
     hx = SWX + 0.4
     cabinet_run(B, hx, 20.6, hx + 1.7, 22.6, 0, 2.75, "x+", 1, top="granite")
-    B.lathe("porcelain", (hx + 0.9, 21.6), [(0.62, 2.875), (0.45, 2.6), (0.1, 2.5)], n=16)
-    B.tube("chrome", (hx + 0.3, 21.6, 2.87), (hx + 0.3, 21.6, 3.25), 0.035)
-    B.tube("chrome", (hx + 0.3, 21.6, 3.25), (hx + 0.7, 21.6, 3.15), 0.03)
+    sink_faucet(B, hx + 0.9, 21.6, hx + 0.3, 21.6, hx + 0.7, 21.6, radii=(0.62, 0.45))
     B.box("oak", hx, 20.7, 3.4, hx + 0.08, 22.5, 6.4)
-    B.quad("mirror", (hx + 0.085, 22.3, 3.65), (hx + 0.085, 20.9, 3.65), (hx + 0.085, 20.9, 6.15), (hx + 0.085, 22.3, 6.15), grp="fx")
+    B.quad("mirror", (hx + 0.085, 22.3, 3.65), (hx + 0.085, 20.9, 3.65), (hx + 0.085, 20.9, 6.15), (hx + 0.085, 22.3, 6.15), grp="fx", flip=True)
     B.solid_box(hx, 20.6, hx + 1.75, 22.6, 0, 3)
     toilet(B, hx + 1.15, 25.0, -math.pi / 2)
     can_light(B, 27.2, 23.4, H1)
 
 
-def toilet(B, x, y, rot):
+def toilet(B, x, y, rot, z=0.0, grp=None):
     """Two-piece toilet; rot=0 has the tank toward -y (bowl pointing +y)."""
     c, s = math.cos(rot), math.sin(rot)
     T = lambda dx, dy: (x + dx * c - dy * s, y + dx * s + dy * c)
     tx, ty = T(0, -0.75)
     hx, hy = abs(0.8 * c) + abs(0.33 * s), abs(0.8 * s) + abs(0.33 * c)
-    B.box("porcelain", tx - hx, ty - hy, 1.15, tx + hx, ty + hy, 2.45)
+    B.box("porcelain", tx - hx, ty - hy, z + 1.15, tx + hx, ty + hy, z + 2.45, grp=grp)
     bx, by = T(0, 0.25)
-    B.lathe("porcelain", (bx, by), [(0.35, 0), (0.42, 0.5), (0.62, 1.2), (0.66, 1.32), (0.5, 1.33), (0.4, 1.0)], n=16)
-    B.lathe("porcelain", (bx, by), [(0.67, 1.33), (0.67, 1.4), (0.0, 1.4)], n=16)
+    B.lathe("porcelain", (bx, by), [(0.35, z), (0.42, z + 0.5), (0.62, z + 1.2), (0.66, z + 1.32), (0.5, z + 1.33), (0.4, z + 1.0)], n=16, grp=grp)
+    B.lathe("porcelain", (bx, by), [(0.67, z + 1.33), (0.67, z + 1.4), (0.0, z + 1.4)], n=16, grp=grp)
     cs_ = [T(dx, dy) for dx in (-0.8, 0.8) for dy in (-1.1, 1.0)]
-    B.solid_box(min(p[0] for p in cs_), min(p[1] for p in cs_), max(p[0] for p in cs_), max(p[1] for p in cs_), 0, 3)
+    B.solid_box(min(p[0] for p in cs_), min(p[1] for p in cs_), max(p[0] for p in cs_), max(p[1] for p in cs_), z, z + 3)
 
 
 # ----------------------------------------------------------------------------------
@@ -578,7 +530,6 @@ def legacy_upper(B):
     # cylindrical heads. Position read from listing photograph 4fb1f0b7: mid-slope, just
     # east of the kitchen window, bar running east-west.
     import furnish
-    from mathutils import Vector
     tx_, ty = 15.6, 19.3
     tz = EAVE + (D - ty)
     B.cyl("white", (tx_, ty), 0.24, tz - 0.1, tz + 0.15, n=16)
@@ -641,18 +592,11 @@ def bath_upper(B):
     z = F2
     x0, x1, y0, y1 = 20.6, 28.9, 16.9, D - 0.5
     cabinet_run(B, x0, y0, x0 + 1.9, 22.1, z, z + 2.75, "x+", 4, top="granite", grp=g)
-    B.lathe("porcelain", (x0 + 0.95, 19.4), [(0.7, z + 2.875), (0.5, z + 2.6), (0.1, z + 2.5)], n=16)
-    B.tube("chrome", (x0 + 0.25, 19.4, z + 2.87), (x0 + 0.25, 19.4, z + 3.25), 0.035)
-    B.tube("chrome", (x0 + 0.25, 19.4, z + 3.25), (x0 + 0.6, 19.4, z + 3.15), 0.03)
+    sink_faucet(B, x0 + 0.95, 19.4, x0 + 0.25, 19.4, x0 + 0.6, 19.4, z=z, radii=(0.7, 0.5), grp=g)
     B.box("oak", x0, y0 + 0.2, z + 3.3, x0 + 0.08, 21.9, z + 6.5)
-    B.quad("mirror", (x0 + 0.085, 21.7, z + 3.5), (x0 + 0.085, y0 + 0.4, z + 3.5), (x0 + 0.085, y0 + 0.4, z + 6.3), (x0 + 0.085, 21.7, z + 6.3), grp="fx")
+    B.quad("mirror", (x0 + 0.085, 21.7, z + 3.5), (x0 + 0.085, y0 + 0.4, z + 3.5), (x0 + 0.085, y0 + 0.4, z + 6.3), (x0 + 0.085, 21.7, z + 6.3), grp="fx", flip=True)
     B.solid_box(x0, y0, x0 + 1.95, 22.1, z, z + 3)
-    n0 = len(B.surfs)
-    toilet(B, x0 + 1.15, 24.5, -math.pi / 2)
-    for sf in B.surfs[n0:]:                       # the toilet helper builds at the main floor
-        sf.verts = [v + UP * z for v in sf.verts]
-        sf.grp = g
-    B.solids[-4:] = [(s_[0], s_[1], s_[2], s_[3], z, z + 3) for s_ in B.solids[-4:]]
+    toilet(B, x0 + 1.15, 24.5, -math.pi / 2, z=z, grp=g)
     tx, ty = 26.4, 21.3                           # tub / shower in the south-west corner
     B.box("porcelain", tx, ty, z, x1, y1, z + 1.6, skip="z-")
     B.box("porcelain", x1 - 0.1, ty, z + 1.6, x1, y1, z + 7.0)
@@ -776,7 +720,6 @@ def exterior(B):
         a = math.pi / 2 + i * math.pi / 5
         star.append((xm + r * math.cos(a), py - 0.02, 11.4 + r * math.sin(a)))
     B.poly("extrim", star, flip=False)
-    B.poly("extrim", star, flip=True)
     yf = py - 1.0
     for sx, fl in ((-1, True), (1, False)):
         xe = xm + sx * (hw + 0.7)
@@ -882,7 +825,6 @@ def ground(x, y):
 
 def site(B):
     """Terrain as one warped grid per ground cover, finer near the house."""
-    from hb import Surf
     B.grp = "ex"
     R, N = 330.0, 96
     f = lambda t: (t * 2 - 1) ** 3 * 0.65 + (t * 2 - 1) * 0.35
@@ -891,9 +833,7 @@ def site(B):
     ys = [13 + R * f(j / N) for j in range(N + 1)]
     cell = 2 * R / N
     for mat in ("grass", "leaves"):
-        s = Surf()
-        s.mat, s.grp, s.dens = mat, "ex", 2.6
-        s.verts, s.tris, s.uv0, s.lm, s.nrm = [], [], [], [], []
+        s = Surf(mat, "ex", 2.6)
         t = MATS[mat]["tile"]
         for j in range(N + 1):
             for i in range(N + 1):

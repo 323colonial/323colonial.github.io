@@ -11,12 +11,28 @@ is a private rectangle in a lightmap atlas page (packed in pack()).
 import math
 from mathutils import Vector
 from mathutils.geometry import delaunay_2d_cdt
+from geom import poly_area2
 
 UP = Vector((0, 0, 1))
 
 
 class Surf:
     __slots__ = ("mat", "grp", "verts", "tris", "uv0", "lm", "nrm", "w", "h", "page", "ox", "oy", "dens", "pw", "ph", "node", "verts0")
+
+    def __init__(self, mat="", grp="", dens=20.0, verts=None, tris=None, uv0=None, lm=None, nrm=None, w=0.0, h=0.0, node=None):
+        self.mat = mat
+        self.grp = grp
+        self.dens = dens
+        self.verts = [] if verts is None else verts
+        self.tris = [] if tris is None else tris
+        self.uv0 = [] if uv0 is None else uv0
+        self.lm = [] if lm is None else lm
+        self.nrm = [] if nrm is None else nrm
+        self.w = w
+        self.h = h
+        self.page = ""
+        self.ox = self.oy = self.pw = self.ph = 0
+        self.node = node
 
 
 class Builder:
@@ -66,7 +82,7 @@ class Builder:
             co, faces, k = [], [], 0
             for li, lp in enumerate(loops):
                 c2 = [Vector(((p - o).dot(U), (p - o).dot(V))) for p in lp]
-                area = sum(c2[i].x * c2[(i + 1) % len(c2)].y - c2[(i + 1) % len(c2)].x * c2[i].y for i in range(len(c2)))
+                area = poly_area2([(p.x, p.y) for p in c2])
                 if (area > 0) != (li == 0):   # outer loop CCW, holes CW
                     c2.reverse()
                 co += c2
@@ -82,8 +98,7 @@ class Builder:
                     if (b_ - a_).cross(c_ - a_).dot(n) < 0:
                         t = (t[0], t[2], t[1])
                     tris.append(t)
-        s = Surf()
-        s.mat, s.grp, s.verts, s.tris = mat, grp or self.grp, allpts, tris
+        s = Surf(mat, grp or self.grp, dens or self.dens, verts=allpts, tris=tris)
         us = [p.dot(U) for p in allpts]
         vs = [p.dot(V) for p in allpts]
         u0, v0 = min(us), min(vs)
@@ -99,7 +114,6 @@ class Builder:
             else:
                 s.uv0 = [(u / t, v / t) for u, v in zip(us, vs)]
         s.nrm = [n] * len(allpts)
-        s.dens = dens or self.dens
         self.surfs.append(s)
         return s
 
@@ -138,6 +152,8 @@ class Builder:
         a, b = Vector(a), Vector(b)
         d = b - a
         L = d.length
+        if L < 1e-9:
+            return
         d.normalize()
         side = UP.cross(d)
         if side.length < 1e-6:
@@ -149,9 +165,7 @@ class Builder:
     # ---- smooth strips: lathe and cylinder ------------------------------------------
     def lathe(self, mat, c, profile, n=20, grp=None, dens=None, a0=0.0, a1=2 * math.pi):
         """Revolve profile [(r, z), ...] about the vertical axis through c=(x, y)."""
-        s = Surf()
-        s.mat, s.grp, s.dens = mat, grp or self.grp, dens or self.dens
-        s.verts, s.tris, s.uv0, s.lm, s.nrm = [], [], [], [], []
+        s = Surf(mat, grp or self.grp, dens or self.dens)
         rmax = max(r for r, _ in profile)
         lens = [0.0]
         for i in range(1, len(profile)):
@@ -191,15 +205,15 @@ class Builder:
         a, b = Vector(a), Vector(b)
         d = (b - a)
         L = d.length
+        if L < 1e-9:
+            return
         d.normalize()
         side = d.cross(UP)
         if side.length < 1e-6:
             side = Vector((1, 0, 0))
         side.normalize()
         up = side.cross(d)
-        s = Surf()
-        s.mat, s.grp, s.dens = mat, kw.get("grp") or self.grp, kw.get("dens") or self.dens
-        s.verts, s.tris, s.uv0, s.lm, s.nrm = [], [], [], [], []
+        s = Surf(mat, kw.get("grp") or self.grp, kw.get("dens") or self.dens)
         t = self.mats.get(mat, {}).get("tile", 4.0)
         for j in range(n + 1):
             ang = 2 * math.pi * j / n
@@ -239,12 +253,12 @@ class Builder:
                     s.page, s.ox, s.oy = "fx", 0, 0
                 pages["fx"] = 0
                 continue
+            max_span = max(2, size - 2 * pad - 1)
             for s in lst:
                 s.pw = max(2, int(math.ceil(s.w * s.dens))) + 2 * pad
                 s.ph = max(2, int(math.ceil(s.h * s.dens))) + 2 * pad
                 if s.pw > size or s.ph > size:
-                    k = max(s.pw, s.ph) / float(size - 1)
-                    s.dens /= k * 1.02
+                    s.dens = min(s.dens, max_span / max(s.w, s.h, 1e-9))
                     s.pw = max(2, int(math.ceil(s.w * s.dens))) + 2 * pad
                     s.ph = max(2, int(math.ceil(s.h * s.dens))) + 2 * pad
             lst.sort(key=lambda s: -s.ph)
@@ -279,7 +293,7 @@ class Wall:
         self.B, self.a, self.b = B, Vector((a[0], a[1], 0)), Vector((b[0], b[1], 0))
         d = self.b - self.a
         self.L = d.length
-        self.d = d.normalized()
+        self.d = d.normalized() if self.L > 1e-9 else Vector((1, 0, 0))
         self.n = Vector((-self.d.y, self.d.x, 0))
         self.z0, self.z1, self.t, self.mL, self.mR = z0, z1, t, mL, mR
         self.top = top   # optional [(s, z), ...] top profile from s=0 to s=L
@@ -299,6 +313,8 @@ class Wall:
         self.holes.append((list(pts), False, (min(ss), max(ss))))
 
     def build(self):
+        if self.L < 1e-9:
+            return self
         B, h = self.B, self.t / 2
         prof = self.top or [(0, self.z1), (self.L, self.z1)]
         outline = [(0, self.z0), (self.L, self.z0)] + list(reversed(prof))

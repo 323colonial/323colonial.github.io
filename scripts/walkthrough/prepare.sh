@@ -6,6 +6,7 @@
 # - a few generated fills (granite, carpet, fabric, lattice)
 # Needs curl, python3 and ImageMagick 7 (magick).
 set -euo pipefail
+shopt -s nullglob
 work=${1:?work directory}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 src=$work/src
@@ -17,12 +18,31 @@ python3 - "$src" <<'PY'
 import json, os, sys, urllib.request
 src = sys.argv[1]
 UA = {"User-Agent": "323-colonial-walkthrough/1.0"}
+TIMEOUT = 60
+
 def get(url, path):
     if os.path.exists(path) and os.path.getsize(path) > 1000:
         return
-    open(path, "wb").write(urllib.request.urlopen(urllib.request.Request(url, headers=UA)).read())
+    tmp = path + ".tmp"
+    req = urllib.request.Request(url, headers=UA)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp, open(tmp, "wb") as out:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
 def files(asset):
-    return json.load(urllib.request.urlopen(urllib.request.Request("https://api.polyhaven.com/files/" + asset, headers=UA)))
+    req = urllib.request.Request("https://api.polyhaven.com/files/" + asset, headers=UA)
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        return json.load(resp)
+
 for t in ["wood_floor_worn", "rustic_stone_wall", "weathered_plank_siding", "roof_slates_02", "interior_tiles",
           "wood_floor_deck", "leafy_grass", "forest_leaves_02", "gravel_floor", "oak_veneer_01", "bark_brown_02"]:
     get(files(t)["Diffuse"]["2k"]["jpg"]["url"], os.path.join(src, t + "_diff.jpg"))
@@ -39,16 +59,14 @@ done
 uv run --quiet --python 3.12 --with numpy --with pillow python "$root/scripts/walkthrough/oakfloor.py" "$T/oakfloor.jpg"
 
 # --- from the listing photographs (pixel boxes read off the published frames) ---
-magick "$L/13.webp" -crop 469x327+404+340 +repage -resize 1024x "$T/fireplace.jpg"      # stone surround, photo 13
 magick "$L/13.webp" -crop 80x60+587+573 +repage -resize 256x "$T/fire.jpg"               # stove glass
-magick "$L/59.webp" -crop 217x167+603+495 +repage -resize 512x "$T/art_bird.jpg"         # painting, photo 59
-magick "$L/45.webp" -crop 96x66+836+430 +repage -resize 384x "$T/art_roots.jpg"          # print, photo 45
 magick "$L/45.webp" -crop 78x38+468+430 +repage -resize 384x "$T/art_leaf.jpg"           # leaf panel, photo 45
 magick "$L/40.webp" -crop 118x238+649+458 +repage -resize 256x "$T/frontdoor_out.jpg"    # front door, photo 40
 magick "$L/11.webp" -crop 191x142+816+484 +repage -resize 512x "$T/garagedoor.jpg"       # garage door, photo 11
 magick "$L/21.webp" -virtual-pixel edge -distort Perspective \
   '859,309 0,0  1230,275 512,0  1230,647 512,640  859,572 0,640' -crop 512x640+0+0 +repage "$T/oakdoors2.jpg"   # closet doors, photo 21
-magick "$T/oakdoors2.jpg" -crop 256x640+0+0 +repage "$T/oakdoor.jpg"
+# the door crop has a knob printed on it; the model adds real levers, so paint it out with the stile just above it
+magick "$T/oakdoors2.jpg" -crop 256x640+0+0 +repage \( +clone -crop 44x70+212+222 +repage \) -geometry +212+295 -composite "$T/oakdoor.jpg"
 magick "$L/49.webp" -crop 176x363+1102+342 +repage -resize 256x "$T/halfglass_in.jpg"    # porch door, photo 49
 magick "$T/halfglass_in.jpg" -fill '#5c6b5e' -colorize 55 "$T/halfglass_out.jpg"
 
@@ -57,21 +75,21 @@ magick "$T/halfglass_in.jpg" -fill '#5c6b5e' -colorize 55 "$T/halfglass_out.jpg"
 magick "$L/48.webp" -crop 778x221+252+617 +repage \( +clone -crop 74x178+79+43 +repage -flop \) -geometry +5+43 -composite -resize 1024x "$T/kit_s_base.jpg"   # island corner in the shot is painted out with the mirrored half of the same door
 magick "$L/48.webp" -crop 690x193+303+290 +repage -resize 1024x "$T/kit_s_upper.jpg"
 magick "$L/48.webp" -crop 784x109+350+483 +repage -resize 1024x "$T/kit_s_splash.jpg"
-# west kitchen wall, photo 15 (oblique): four-corner rectification of each flat front
-rect() { # out W H  x1,y1 x2,y2 x3,y3 x4,y4  (TL TR BR BL in the photo)
-  magick "$L/15.webp" -virtual-pixel edge -distort Perspective "$4 0,0  $5 $2,0  $6 $2,$3  $7 0,$3" -crop "$2x$3+0+0" +repage "$T/$1.jpg"
+# oblique kitchen walls & island faces: four-corner rectification of each flat front
+rect() { # photo out W H  x1,y1 x2,y2 x3,y3 x4,y4  (TL TR BR BL in the photo)
+  magick "$L/$1.webp" -virtual-pixel edge -distort Perspective "$5 0,0  $6 $3,0  $7 $3,$4  $8 0,$4" -crop "${3}x${4}+0+0" +repage "$T/$2.jpg"
 }
-rect kit_fridge 384 746  799.2,334.8 1022.3,333.7 1022.3,730.1 811.9,730.1
-rect kit_range  512 478  573.8,519.7 736.1,519.7 735,713.5 575,713.5
-rect kit_w_upper 640 418  560,286.6 777,285.5 777,429.5 560,430.5
-rect kit_w_fridgetop 512 174  799.2,266.1 987.5,265 987.5,332.6 799.2,332.6
-rect kit_w_base 160 320  737.2,530.8 795.3,530.8 795.3,689.7 737.2,689.7
+# west kitchen wall, photo 15
+rect 15 kit_fridge 384 746  799.2,334.8 1022.3,333.7 1022.3,730.1 811.9,730.1
+rect 15 kit_range  512 478  573.8,519.7 736.1,519.7 735,713.5 575,713.5
+rect 15 kit_w_upper 640 418  560,286.6 777,285.5 777,429.5 560,430.5
+rect 15 kit_w_fridgetop 512 174  799.2,266.1 987.5,265 987.5,332.6 799.2,332.6
+rect 15 kit_w_base 160 320  737.2,530.8 795.3,530.8 795.3,689.7 737.2,689.7
 # island cabinet faces, photo 35 (taken from the hall): end panel, trash pull-out, the two door fronts
-rect35() { magick "$L/35.webp" -virtual-pixel edge -distort Perspective "$4 0,0  $5 $2,0  $6 $2,$3  $7 0,$3" -crop "$2x$3+0+0" +repage "$T/$1.jpg"; }
-rect35 isl_a 400 464  425,644 538,678 538,949.5 425,891.5
-rect35 isl_b 256 440  539,678 634,653 634,876.5 539,939
-rect35 isl_c 288 464  640,650 806.5,646.5 806.5,869 640,875
-rect35 isl_d 224 464  812.5,648 890,656.5 890,900 812.5,869
+rect 35 isl_a 400 464  425,644 538,678 538,949.5 425,891.5
+rect 35 isl_b 256 440  539,678 634,653 634,876.5 539,939
+rect 35 isl_c 288 464  640,650 806.5,646.5 806.5,869 640,875
+rect 35 isl_d 224 464  812.5,648 890,656.5 890,900 812.5,869
 # primary bath, photos 56 and 55: tile wainscot with its accent band, towel shelf, medicine cabinet
 magick "$L/56.webp" -crop 324x209+842+482 +repage -resize 512x "$T/bath_wainscot.jpg"
 magick "$L/55.webp" -crop 172x164+421+272 +repage -resize 256x "$T/bath_shelf.jpg"
@@ -87,15 +105,22 @@ magick "$L/46.webp" -crop 52x56+672+302 +repage -resize 256x "$T/art_metal.png"
 magick "$L/35.webp" -crop 76x70+1215+381 +repage -resize 256x "$T/art_frame.jpg"
 
 # originals of three artworks, from the links the owner supplied (the artists' own images; see docs)
-art() { curl -sL -m 40 -A "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15" -o "$src/$1" "$2"; }
+art() {
+  local dest="$src/$1"
+  local tmp="$dest.tmp"
+  if [ -s "$dest" ]; then return 0; fi
+  if ! curl -fsSL -m 40 -A "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15" -o "$tmp" "$2"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$dest"
+}
 art neuro.jpg https://www.gregadunn.com/wp-content/uploads/2025/06/Neurogenesis-I-2025-remaster.jpg
 art makie.jpg https://www.gregadunn.com/wp-content/uploads/2012/05/Maki-e-Neurons.jpg
 art bird.jpg "https://external-content.duckduckgo.com/iu/?u=https%3A%2F%2Fwww.myikona.gr%2Fwp-content%2Fuploads%2F2020%2F11%2Fpinakas-se-kamva-orizontios-saloni-d-03500-oil-painting-of-blue-cerulean-warbler-song-bird.jpg&f=1&nofb=1"
 magick "$src/neuro.jpg" -crop 1200x760+0+40 +repage -resize 1024x "$T/art_blue.jpg"
 magick "$src/makie.jpg" -resize 1024x "$T/art_roots.jpg"
 magick "$src/bird.jpg" -crop 866x590+106+110 +repage "$T/art_bird.jpg"
-# the door crop has a knob printed on it; the model adds real levers, so paint it out
-magick "$T/oakdoors2.jpg" -crop 256x640+0+0 +repage \( +clone -crop 44x70+212+222 +repage \) -geometry +212+295 -composite "$T/oakdoor.jpg"   # the stile just above it, copied down
 
 # --- generated ---
 magick -size 256x512 xc:'#f1efe9' -fill '#e4e1da' -draw "rectangle 30,330 226,480" \

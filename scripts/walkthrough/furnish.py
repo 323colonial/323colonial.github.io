@@ -5,9 +5,8 @@ Positions are read off photographs 2, 12, 18, 21-23, 45-46 and 50-53.
 """
 import math
 from mathutils import Vector
-from hb import UP
-
-F2 = 9.1
+from geom import D, EAVE, F2, yinv as Y
+from hb import Surf, UP
 
 
 def rbox(B, mat, cx, cy, z0, sx, sy, sz, rot=0.0, skip="z-", **kw):
@@ -73,12 +72,9 @@ def fan(B, x, y, zc, drop=1.0, light=True, blade="walnut", grp=None):
 def cushion(B, mat, c, ax, ay, az, e=0.4, n=12, grp=None, dens=None):
     """Soft rounded block (a superellipsoid): centre c and three half-axis vectors.
     e near 1 is an ellipsoid, small e a pillowy box."""
-    from hb import Surf
     c, ax, ay, az = Vector(c), Vector(ax), Vector(ay), Vector(az)
     f = lambda v: math.copysign(abs(v) ** e, v)
-    s = Surf()
-    s.mat, s.grp, s.dens = mat, grp or B.grp, dens or B.dens * 0.6
-    s.verts, s.tris, s.uv0, s.lm, s.nrm = [], [], [], [], []
+    s = Surf(mat, grp or B.grp, dens or B.dens * 0.6)
     W_, H_ = 2 * (ax.length + ay.length), 2 * az.length + ax.length
     t = B.mats.get(mat, {}).get("tile", 2.0)
     m = 2 * n
@@ -102,7 +98,7 @@ def cushion(B, mat, c, ax, ay, az, e=0.4, n=12, grp=None, dens=None):
     B.surfs.append(s)
 
 
-def sofa(B, x0, y0, x1, y1, back, mat="sofa", z=0.0, seat=1.3, top=2.5, arm=None, cushions=3, grp=None):
+def sofa(B, x0, y0, x1, y1, back, mat="sofa", z=0.0, seat=1.3, top=2.5, cushions=3, grp=None):
     """Low, deep lounge sofa: a plinth and back block with soft seat and back cushions.
     back names the side the backrest is on ('x-','x+','y-','y+')."""
     d = 0.75
@@ -117,19 +113,14 @@ def sofa(B, x0, y0, x1, y1, back, mat="sofa", z=0.0, seat=1.3, top=2.5, arm=None
     lo, hi = (y0, y1) if along_y else (x0, x1)
     n = cushions
     sgn = 1 if back[1] == "+" else -1
+    s0, s1 = ((x0, x1 - d) if sgn > 0 else (x0 + d, x1)) if along_y else ((y0, y1 - d) if sgn > 0 else (y0 + d, y1))
+    be = s1 if sgn > 0 else s0
+    vec = lambda across, along, vz: (across, along, vz) if along_y else (along, across, vz)
     for i in range(n):
         a, b = lo + (hi - lo) * i / n, lo + (hi - lo) * (i + 1) / n
         mid, half = (a + b) / 2, (b - a) / 2 - 0.02
-        if along_y:
-            s0, s1 = (x0, x1 - d) if back == "x+" else (x0 + d, x1)
-            cushion(B, mat, ((s0 + s1) / 2, mid, z + seat - 0.12), ((s1 - s0) / 2, 0, 0), (0, half, 0), (0, 0, 0.3), e=0.28, grp=grp)
-            bx = (x1 - d) if back == "x+" else (x0 + d)
-            cushion(B, mat, (bx - sgn * 0.42, mid, z + seat + 0.75), (0.36, 0, -sgn * 0.08), (0, half - 0.05, 0), (sgn * 0.1, 0, 0.66), e=0.36, grp=grp)
-        else:
-            s0, s1 = (y0, y1 - d) if back == "y+" else (y0 + d, y1)
-            cushion(B, mat, (mid, (s0 + s1) / 2, z + seat - 0.12), (half, 0, 0), (0, (s1 - s0) / 2, 0), (0, 0, 0.3), e=0.28, grp=grp)
-            by = (y1 - d) if back == "y+" else (y0 + d)
-            cushion(B, mat, (mid, by - sgn * 0.42, z + seat + 0.75), (half - 0.05, 0, 0), (0, 0.36, -sgn * 0.08), (0, sgn * 0.1, 0.66), e=0.36, grp=grp)
+        cushion(B, mat, vec((s0 + s1) / 2, mid, z + seat - 0.12), vec((s1 - s0) / 2, 0, 0), vec(0, half, 0), (0, 0, 0.3), e=0.28, grp=grp)
+        cushion(B, mat, vec(be - sgn * 0.42, mid, z + seat + 0.75), vec(0.36, 0, -sgn * 0.08), vec(0, half - 0.05, 0), vec(sgn * 0.1, 0, 0.66), e=0.36, grp=grp)
     B.solid_box(x0, y0, x1, y1, z, z + 3)
 
 
@@ -214,12 +205,11 @@ def adirondack(B, cx, cy, rot, z):
 
 
 def furnish(B):
-    from house import art, can_light, EAVE, D
+    from house import art
     B.grp = "in"
     # ---------------- great room ----------------
     # Positions here are measured: floor points picked in listing photograph 4fb1f0b7
     # (camera in the north-east corner) and cast onto the floor. Y() converts them to drawing space.
-    from house import yinv as Y
     sofa(B, 7.4, Y(3.5), 16.8, Y(6.8), "y-", cushions=3)             # north run, faces south
     sofa(B, 13.5, Y(6.8), 16.8, Y(13.8), "x+", cushions=3)           # west run, faces the hearth
     B.box("sofa", 15.95, Y(3.5), 0.25, 16.8, Y(6.8), 2.55)           # back carried round the corner
@@ -405,8 +395,7 @@ def furnish(B):
             B.box("oak", bx0_, ky2 - 0.01, F2 + bz0_, bx1_, ky2 + 0.05, F2 + bz1_, grp=g)
     # towels
     B.grp = "in"
-    for (x, y) in ((39.9, 22.18),):
-        B.box("linen", x, y - 0.12, 4.9, x + 1.6, y, 6.3)
+    B.box("linen", 39.9, 22.18 - 0.12, 4.9, 39.9 + 1.6, 22.18, 6.3)
     # ---------------- screened porch ----------------
     B.grp = "ex"
     zf = -0.25

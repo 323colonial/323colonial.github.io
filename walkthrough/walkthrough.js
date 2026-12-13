@@ -8,6 +8,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 
 const ASSETS = '../assets/walkthrough/';
+const FT = 0.3048;
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
 
@@ -49,6 +50,7 @@ camera.rotation.order = 'YXZ';
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
+  if (!w || !h) return;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -72,12 +74,16 @@ function loadTexture(url, { srgb = true, repeat = false } = {}) {
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  disposables.push(t);
   return t;
 }
 
 const world = { solids: [], floors: [], terrain: null, doors: [] };
 const photoMix = { value: 0 };     // P toggles the projected photographs (off until surfaces are fitted)
 let sky = null;
+const reflectors = [];
+const disposables = [];
+const _camDelta = new THREE.Vector3();
 
 function skyMaterial(tex, rot) {
   // Same lookup Blender uses for its environment texture, so the sun in the
@@ -119,6 +125,7 @@ async function load() {
   skyTex.wrapS = THREE.RepeatWrapping;
   skyTex.minFilter = THREE.LinearFilter;
   skyTex.generateMipmaps = false;
+  disposables.push(skyTex);
   sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMaterial(skyTex, info.sun_rot));
   sky.renderOrder = -1;
   sky.frustumCulled = false;
@@ -140,7 +147,13 @@ async function load() {
     photos[page] = t;
   }
   const textures = {};
-  const tex = (name, repeat) => (textures[name + repeat] ??= loadTexture(`${ASSETS}tex/${name}.webp${stamp}`, { repeat }));
+  const tex = (name, repeat, rot = 0) => {
+    const key = `${name}|${repeat ? 1 : 0}|${rot}`;
+    if (textures[key]) return textures[key];
+    const t = loadTexture(`${ASSETS}tex/${name}.webp${stamp}`, { repeat });
+    if (rot) t.rotation = rot * Math.PI / 180;
+    return (textures[key] = t);
+  };
 
   const materials = {};
   const metals = [];
@@ -149,11 +162,7 @@ async function load() {
     const [name, page] = key.split('__');
     const spec = info.materials[name] || {};
     const color = new THREE.Color().setRGB(...(spec.color || [1, 1, 1]), THREE.LinearSRGBColorSpace);
-    let map = spec.tex ? tex(spec.tex, !spec.fit || spec.wrap) : null;
-    if (map && spec.rot) {                       // its own copy, so the rotation does not leak to other users of the image
-      map = loadTexture(`${ASSETS}tex/${spec.tex}.webp${stamp}`, { repeat: true });
-      map.rotation = spec.rot * Math.PI / 180;
-    }
+    const getMap = () => (spec.tex ? tex(spec.tex, !spec.fit || spec.wrap || Boolean(spec.rot), spec.rot || 0) : null);
     let m;
     if (spec.glass) {
       m = new THREE.MeshStandardMaterial({ color: 0x1c2622, roughness: 0.03, metalness: 0, transparent: true,
@@ -161,7 +170,7 @@ async function load() {
     } else if (spec.screen) {
       m = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
     } else if (spec.unlit) {
-      m = new THREE.MeshBasicMaterial({ map, color: new THREE.Color(spec.unlit, spec.unlit, spec.unlit), alphaTest: 0.5, side: THREE.DoubleSide });
+      m = new THREE.MeshBasicMaterial({ map: getMap(), color: new THREE.Color(spec.unlit, spec.unlit, spec.unlit), alphaTest: 0.5, side: THREE.DoubleSide });
     } else if (spec.emit) {
       const k = Math.min(spec.emit, 1.6);
       if (name === 'fire') {
@@ -190,14 +199,13 @@ async function load() {
               #include <colorspace_fragment>
             }`,
         });
-      } else m = new THREE.MeshBasicMaterial({ map, color: color.multiplyScalar(k), side: THREE.DoubleSide });
+      } else m = new THREE.MeshBasicMaterial({ map: getMap(), color: color.multiplyScalar(k), side: THREE.DoubleSide });
       if (name === 'water') { m.transparent = true; m.opacity = 0.85; }
     } else {
       // metals keep some diffuse so the baked light still shapes them indoors
-      m = new THREE.MeshStandardMaterial({ map, color, roughness: spec.rough ?? 0.7, metalness: spec.metal ? 0.35 : 0 });
+      m = new THREE.MeshStandardMaterial({ map: getMap(), color, roughness: spec.rough ?? 0.7, metalness: spec.metal ? 0.35 : 0 });
       m.envMapIntensity = spec.metal ? 0.6 : (spec.rough ?? 0.7) < 0.45 ? 0.3 : 0.1;
-      if (name === 'mirror') { m.metalness = 0; m.roughness = 0.15; m.color.set(0xf2f6f6); m.lightMapIntensity *= 1.5; }   // one room probe cannot serve every mirror
-      else if (spec.metal) metals.push(m);
+      if (name !== 'mirror' && spec.metal) metals.push(m);
       if (name === 'granite' || name === 'oakfloor') metals.push(m);
       if (spec.alpha) { m.alphaTest = 0.5; m.side = THREE.DoubleSide; }
       const lmTex = info.baked === false ? null : lightmaps[page];
@@ -234,13 +242,16 @@ async function load() {
   } finally {
     draco.dispose();
   }
+  const replaced = new Set();
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
+    if (o.material) replaced.add(o.material);
     o.material = material(o.material.name);
     o.matrixAutoUpdate = false;
     o.updateMatrix();
     if (o.material.transparent) o.renderOrder = 2;
   });
+  for (const old of replaced) old.dispose();
   scene.add(gltf.scene);
   if (info.baked === false) {
     // geometry preview without a lighting bake: flat, even light so shapes read clearly
@@ -249,31 +260,6 @@ async function load() {
     sun.position.set(-30, 60, -40);
     scene.add(sun);
     $('room').dataset.note = 'unbaked preview';
-  }
-  // Bath mirrors become real planar reflections. The model's mirror panes are flat quads;
-  // each is replaced by a Reflector facing both ways (only the side being looked at renders).
-  gltf.scene.updateMatrixWorld(true);
-  const panes = [];
-  gltf.scene.traverse((o) => { if (o.isMesh && o.material.name.startsWith('mirror__')) panes.push(o); });
-  for (const o of panes) {
-    const pos = o.geometry.attributes.position, idx = o.geometry.index;
-    const at = (i) => new THREE.Vector3().fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(o.matrixWorld);
-    const count = idx ? idx.count : pos.count;
-    for (let t = 0; t + 5 < count + 1; t += 6) {
-      const pts = [0, 1, 2, 3, 4, 5].map((k) => at(t + k));
-      const nrm = new THREE.Vector3().subVectors(pts[1], pts[0]).cross(new THREE.Vector3().subVectors(pts[2], pts[0])).normalize();
-      const up = new THREE.Vector3(0, 1, 0), right = new THREE.Vector3().crossVectors(up, nrm).normalize();
-      const box = new THREE.Box3().setFromPoints(pts), c = box.getCenter(new THREE.Vector3());
-      const us = pts.map((p) => p.dot(right)), vs = pts.map((p) => p.y);
-      const w = Math.max(...us) - Math.min(...us), h = Math.max(...vs) - Math.min(...vs);
-      for (const sgn of [1, -1]) {
-        const r = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 768, textureHeight: 768, color: 0xe6ecec });
-        r.position.copy(c).addScaledVector(nrm, 0.004 * sgn);
-        r.lookAt(c.clone().addScaledVector(nrm, sgn));
-        scene.add(r);
-      }
-    }
-    o.visible = false;
   }
   // swinging doors: each is one or two top-level nodes pivoted on the hinge
   world.doors = (info.doors || []).map((d) => {
@@ -285,33 +271,80 @@ async function load() {
   const textureError = (await Promise.all(textureLoads)).find(Boolean);
   if (textureError) throw textureError;
 
-  // image-based reflections from the same sky
+  // image-based reflections from the same sky + kitchen room probe, sharing one PMREMGenerator
   const pm = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.add(sky);
-  sky.scale.setScalar(50);
-  scene.environment = pm.fromScene(envScene, 0, 0.1, 100).texture;
-  pm.dispose();
-  sky.scale.setScalar(1);
-  scene.add(sky);
-  // Real reflections: once the textures are in, photograph the kitchen in all six directions
-  // and let the metals (and, faintly, granite and the floor finish) reflect that room.
-  {
+  try {
+    const envScene = new THREE.Scene();
+    envScene.add(sky);
+    sky.scale.setScalar(50);
+    const skyRT = pm.fromScene(envScene, 0, 0.1, 100);
+    disposables.push(skyRT);
+    scene.environment = skyRT.texture;
+    sky.scale.setScalar(1);
+    scene.add(sky);
+    // Real reflections: once the textures are in, photograph the kitchen in all six directions
+    // and let the metals (and, faintly, granite and the floor finish) reflect that room.
     const rt = new THREE.WebGLCubeRenderTarget(256);
     const cam = new THREE.CubeCamera(0.1, 200, rt);
-    cam.position.set(17.5 * 0.3048, 4.6 * 0.3048, -19.5 * 0.3048);
+    cam.position.set(17.5 * FT, 4.6 * FT, -19.5 * FT);
     scene.add(cam);
     cam.update(renderer, scene);
     scene.remove(cam);
-    const pm2 = new THREE.PMREMGenerator(renderer);
-    const env = pm2.fromCubemap(rt.texture).texture;
-    pm2.dispose(); rt.dispose();
+    const roomRT = pm.fromCubemap(rt.texture);
+    rt.dispose();
+    disposables.push(roomRT);
     for (const m of metals) {
-      m.envMap = env;
+      m.envMap = roomRT.texture;
       const isMetal = m.metalness > 0;
       if (isMetal) { m.metalness = 0.92; m.envMapIntensity = 1.0; } else { m.envMapIntensity = 0.5; }
       m.needsUpdate = true;
     }
+  } finally {
+    pm.dispose();
+  }
+
+  // Bath mirrors become real planar reflections. Added after the CubeCamera probe so startup
+  // cubemap capture never triggers reflector passes. A wall-mounted mirror only reflects its
+  // room-facing side (further from backing solid walls), falling back to both if freestanding.
+  const solidDist = (p) => {
+    const px = p.x, py = -p.z, pz = p.y;
+    let best = Infinity;
+    for (const s of world.solids) {
+      if (pz < s[4] || pz > s[5]) continue;
+      const ax = s[0], ay = s[1], ex = s[2] - ax, ey = s[3] - ay, L2 = ex * ex + ey * ey;
+      const t = L2 > 0 ? Math.min(Math.max(((px - ax) * ex + (py - ay) * ey) / L2, 0), 1) : 0;
+      const d = Math.hypot(px - (ax + ex * t), py - (ay + ey * t));
+      if (d < best) best = d;
+    }
+    return best;
+  };
+  gltf.scene.updateMatrixWorld(true);
+  const panes = [];
+  gltf.scene.traverse((o) => { if (o.isMesh && o.material.name.startsWith('mirror__')) panes.push(o); });
+  for (const o of panes) {
+    const pos = o.geometry.attributes.position, idx = o.geometry.index;
+    const at = (i) => new THREE.Vector3().fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(o.matrixWorld);
+    const count = idx ? idx.count : pos.count;
+    for (let t = 0; t + 6 <= count; t += 6) {
+      const pts = [0, 1, 2, 3, 4, 5].map((k) => at(t + k));
+      const nrm = new THREE.Vector3().subVectors(pts[1], pts[0]).cross(new THREE.Vector3().subVectors(pts[2], pts[0])).normalize();
+      const up = new THREE.Vector3(0, 1, 0), right = new THREE.Vector3().crossVectors(up, nrm).normalize();
+      const box = new THREE.Box3().setFromPoints(pts), c = box.getCenter(new THREE.Vector3());
+      const us = pts.map((p) => p.dot(right)), vs = pts.map((p) => p.y);
+      const w = Math.max(...us) - Math.min(...us), h = Math.max(...vs) - Math.min(...vs);
+      const dPlus = solidDist(c.clone().addScaledVector(nrm, 0.12));
+      const dMinus = solidDist(c.clone().addScaledVector(nrm, -0.12));
+      const sides = dPlus - dMinus > 0.05 ? [1] : dMinus - dPlus > 0.05 ? [-1] : [1, -1];
+      for (const sgn of sides) {
+        const r = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 768, textureHeight: 768, color: 0xe6ecec });
+        r.position.copy(c).addScaledVector(nrm, 0.004 * sgn);
+        r.lookAt(c.clone().addScaledVector(nrm, sgn));
+        r.userData.normal = nrm.clone().multiplyScalar(sgn);
+        reflectors.push(r);
+        scene.add(r);
+      }
+    }
+    o.visible = false;
   }
   return info;
 }
@@ -367,31 +400,32 @@ function updateDoors(dt) {
   }
 }
 
+function pushFromSegment(p, ax, ay, x1, y1) {
+  const bx = x1 - ax, by = y1 - ay;
+  const L2 = bx * bx + by * by;
+  let t = L2 > 0 ? ((p.x - ax) * bx + (p.y - ay) * by) / L2 : 0;
+  t = Math.min(Math.max(t, 0), 1);
+  const dx = p.x - (ax + bx * t), dy = p.y - (ay + by * t);
+  const d2 = dx * dx + dy * dy;
+  if (d2 >= RADIUS * RADIUS) return;
+  if (d2 > 1e-10) {
+    const d = Math.sqrt(d2), push = (RADIUS - d) / d;
+    p.x += dx * push; p.y += dy * push;
+  } else {
+    const L = Math.sqrt(L2) || 1;
+    p.x += (-by / L) * RADIUS; p.y += (bx / L) * RADIUS;
+  }
+}
+
 function collide(p, height) {
   for (let pass = 0; pass < 3; pass++) {
     for (const d of world.doors) {            // a door blocks until it is mostly open
       if (d.t > 0.5 || p.z + STEP >= d.z1 || p.z + height <= d.z0) continue;
-      const ax = d.seg[0], ay = d.seg[1], bx = d.seg[2] - ax, by = d.seg[3] - ay;
-      const t = Math.min(Math.max(((p.x - ax) * bx + (p.y - ay) * by) / (bx * bx + by * by), 0), 1);
-      const dx = p.x - (ax + bx * t), dy = p.y - (ay + by * t), d2 = dx * dx + dy * dy;
-      if (d2 < RADIUS * RADIUS && d2 > 1e-10) { const k = (RADIUS - Math.sqrt(d2)) / Math.sqrt(d2); p.x += dx * k; p.y += dy * k; }
+      pushFromSegment(p, d.seg[0], d.seg[1], d.seg[2], d.seg[3]);
     }
     for (const s of world.solids) {
       if (p.z + STEP >= s[5] || p.z + height <= s[4]) continue;
-      const ax = s[0], ay = s[1], bx = s[2] - ax, by = s[3] - ay;
-      const L2 = bx * bx + by * by;
-      let t = L2 > 0 ? ((p.x - ax) * bx + (p.y - ay) * by) / L2 : 0;
-      t = Math.min(Math.max(t, 0), 1);
-      const dx = p.x - (ax + bx * t), dy = p.y - (ay + by * t);
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= RADIUS * RADIUS) continue;
-      if (d2 > 1e-10) {
-        const d = Math.sqrt(d2), push = (RADIUS - d) / d;
-        p.x += dx * push; p.y += dy * push;
-      } else {
-        const L = Math.sqrt(L2) || 1;
-        p.x += (-by / L) * RADIUS; p.y += (bx / L) * RADIUS;
-      }
+      pushFromSegment(p, s[0], s[1], s[2], s[3]);
     }
   }
 }
@@ -427,7 +461,6 @@ function step(dt) {
     player.grounded = false; player.vz = 0;
     camera.position.set(player.x, player.z + EYE, -player.y);
     camera.rotation.set(player.pitch, -player.heading, 0);
-    if (sky) sky.position.copy(camera.position);
     return;
   }
   const n = Math.max(1, Math.ceil((speed * dt) / (RADIUS * 0.6)));
@@ -449,7 +482,6 @@ function step(dt) {
   const eye = EYE - (EYE - EYE_CROUCH) * player.crouch;
   camera.position.set(player.x, player.z + eye, -player.y);
   camera.rotation.set(player.pitch, -player.heading, 0);
-  if (sky) sky.position.copy(camera.position);
 }
 
 function teleport(i) {
@@ -459,7 +491,7 @@ function teleport(i) {
 }
 
 function roomName() {
-  const ft = 0.3048, x = player.x / ft, y = player.y / ft, z = player.z / ft;
+  const x = player.x / FT, y = player.y / FT, z = player.z / FT;
   if (z > 7) {
     if (x > 45.7) return 'Upstairs bedroom';
     if (x > 20.4 && x < 29.1 && y > 17.5) return 'Upstairs bath';
@@ -480,6 +512,11 @@ function roomName() {
 
 // ---------------------------------------------------------------- input
 const locked = () => document.pointerLockElement === canvas;
+const lockPointer = () => {
+  try {
+    Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
+  } catch {}
+};
 let running = false;
 
 function begin() {
@@ -488,11 +525,11 @@ function begin() {
   running = true;
   if (matchMedia('(pointer: fine)').matches) {
     $('dot').hidden = false;
-    canvas.requestPointerLock?.();
+    lockPointer();
   }
 }
 $('go').addEventListener('click', begin);
-canvas.addEventListener('click', () => { if (running && !locked() && matchMedia('(pointer: fine)').matches) canvas.requestPointerLock?.(); });
+canvas.addEventListener('click', () => { if (running && !locked() && matchMedia('(pointer: fine)').matches) lockPointer(); });
 document.addEventListener('pointerlockchange', () => {
   if (!locked() && running && !typing && matchMedia('(pointer: fine)').matches) {
     running = false; keys.clear();
@@ -509,12 +546,15 @@ document.addEventListener('mousemove', (e) => {
 // K: freeze the view, take its picture and position, and ask for a note about it.
 let typing = false, pending = null;
 function openNote() {
-  const ft = 0.3048, deg = (a) => ((a * 180 / Math.PI) % 360 + 360) % 360;
-  const spot = `at ${(player.x / ft).toFixed(1)}, ${(player.y / ft).toFixed(1)}, ${(player.z / ft).toFixed(1)} ft, facing ${deg(player.heading).toFixed(0)}°, pitch ${(player.pitch * 180 / Math.PI).toFixed(0)}°`;
+  if (!canvas.width || !canvas.height) return;
+  const deg = (a) => ((a * 180 / Math.PI) % 360 + 360) % 360;
+  const spot = `at ${(player.x / FT).toFixed(1)}, ${(player.y / FT).toFixed(1)}, ${(player.z / FT).toFixed(1)} ft, facing ${deg(player.heading).toFixed(0)}°, pitch ${(player.pitch * 180 / Math.PI).toFixed(0)}°`;
   renderer.render(scene, camera);
   const small = document.createElement('canvas');
-  small.width = 1280; small.height = Math.round(1280 * canvas.height / canvas.width);
-  small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
+  small.width = 1280; small.height = Math.max(1, Math.round(1280 * canvas.height / canvas.width));
+  const ctx = small.getContext('2d');
+  if (!ctx) return;
+  ctx.drawImage(canvas, 0, 0, small.width, small.height);
   pending = { spot, image: small.toDataURL('image/jpeg', 0.85) };
   typing = true; keys.clear();
   if (locked()) document.exitPointerLock();
@@ -539,7 +579,7 @@ function closeNote(save) {
     } else { note = line; noteUntil = performance.now() + 15000; }
   }
   pending = null;
-  if (running && matchMedia('(pointer: fine)').matches) canvas.requestPointerLock?.();
+  if (running && matchMedia('(pointer: fine)').matches) lockPointer();
 }
 $('notetext').addEventListener('keydown', (e) => {
   e.stopPropagation();
@@ -590,14 +630,14 @@ canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 
 // ---------------------------------------------------------------- main loop
-let last = performance.now(), labelAt = 0;
+let last = performance.now(), labelAt = 0, lastLabel = '';
 let slow = 0, ratio = Math.min(window.devicePixelRatio || 1, 2);
-let lastDraw = 0;
+let lastDraw = 0, rafId = 0;
 function frame(now) {
-  requestAnimationFrame(frame);
-  // Draw only when there is something to show: at most 60 frames a second while walking,
-  // and about two a second while paused, so an idle or forgotten tab leaves the GPU alone.
-  if (document.hidden || now - lastDraw < (running ? 15 : 500)) return;
+  rafId = requestAnimationFrame(frame);
+  // Draw only when there is something to show: cap high-refresh screens without dropping
+  // 60 Hz frames (< 11 ms), and draw about twice a second while paused.
+  if (document.hidden || now - lastDraw < (running ? 11 : 500)) return;
   lastDraw = now;
   const raw = (now - last) / 1000;
   const dt = Math.min(0.05, raw);
@@ -617,26 +657,47 @@ function frame(now) {
   }
   if (now > labelAt) {
     const extra = now < noteUntil ? note : ($('room').dataset.note || '');
-    $('room').textContent = [roomName(), extra].filter(Boolean).join(' · ');
+    const label = [roomName(), extra].filter(Boolean).join(' · ');
+    if (label !== lastLabel) {
+      $('room').textContent = label;
+      lastLabel = label;
+    }
     labelAt = now + 250;
+  }
+  for (const r of reflectors) {
+    r.visible = camera.position.distanceToSquared(r.position) < 64
+      && _camDelta.subVectors(camera.position, r.position).dot(r.userData.normal) > 0;
   }
   renderer.render(scene, camera);
 }
 // give the GPU memory back as soon as the page is left
 window.addEventListener('pagehide', (event) => {
-  if (!event.persisted) { renderer.dispose(); renderer.forceContextLoss(); }
+  if (event.persisted) return;
+  cancelAnimationFrame(rafId);
+  for (const r of reflectors) { r.geometry?.dispose(); r.dispose(); }
+  for (const d of disposables) d.dispose();
+  scene.traverse((o) => {
+    if (o.isMesh) {
+      o.geometry?.dispose();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) m?.dispose();
+    }
+  });
+  renderer.dispose();
+  renderer.forceContextLoss();
 });
 
 load().then((info) => {
   const s = info.spawn;
   Object.assign(player, { x: s.pos[0], y: s.pos[1], z: s.pos[2], heading: THREE.MathUtils.degToRad(s.yaw_deg) });
   const q = new URLSearchParams(location.search);
-  if (q.has('room')) teleport(Math.max(0, Math.min(ROOMS.length - 1, Number(q.get('room')) - 1)));
+  const room = q.get('room');
+  if (room && /^[1-6]$/.test(room)) teleport(Number(room) - 1);
   $('loading').hidden = true;
   $('start').hidden = false;
   // hooks for later additions (wandering sprites, sounds) and for testing
   window.colonial = { THREE, scene, camera, renderer, player, world, teleport, begin, floorAt, terrainAt };
-  requestAnimationFrame(frame);
+  rafId = requestAnimationFrame(frame);
 }).catch((e) => {
   console.error(e);
   fail('The 3D model did not load. Please check your connection and try again.');
