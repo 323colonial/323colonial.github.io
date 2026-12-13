@@ -20,6 +20,6 @@ export default defineConfig({
     url: 'http://127.0.0.1:18765',
     reuseExistingServer: false,
     timeout: 15_000,
-    stderr: 'ignore',
+    stderr: 'pipe',
   },
 });

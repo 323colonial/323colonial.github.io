@@ -5,11 +5,11 @@ Run with .pi/research/colonial-meb-lama/venv/bin/python scripts/remove-watermark
 Requires the preserved originals and reviewed-inputs.json in the private evidence directory.
 No download, CPU inference fallback, source cropping or automatic mask selection.
 """
-import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 if not __debug__:
@@ -22,19 +22,18 @@ WORK = ROOT / '.pi/artifacts/colonial-6nu'
 CHECKPOINT = '7ba7aa7ac37a4d41fdbbeba3a2af7ead18058552997e3a3cd1a3b2210c9e6b4c'
 os.environ['LAMA_MODEL'] = str(RUNTIME / 'big-lama.pt')
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _script_io import digest, write_json_atomic
+
 import numpy as np
 from PIL import Image
 import torch
 from simple_lama_inpainting import SimpleLama
 
 
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def main():
-    jobs = json.loads((WORK / 'reviewed-inputs.json').read_text())
-    listing = json.loads((WORK / 'originals/assets/listing/manifest.json').read_text())
+    jobs = json.loads((WORK / 'reviewed-inputs.json').read_text(encoding='utf-8'))
+    listing = json.loads((WORK / 'originals/assets/listing/manifest.json').read_text(encoding='utf-8'))
     redfin = {p['derivatives'][0]['path'] for p in listing['photos'] if 'redfin_source' in p}
     assert len(jobs) == 470 and len({r['path'] for r in jobs}) == 470
     assert sum(r['mask_xyxy'] is not None for r in jobs) == 426
@@ -60,7 +59,8 @@ def main():
                   images=[], previews=[])
     for job in jobs:
         source = WORK / 'originals' / job['path']
-        image = Image.open(source).convert('RGB')
+        with Image.open(source) as src_im:
+            image = src_im.convert('RGB')
         w, h = image.size
         assert [w, h] == job['size']
         if job['mask_xyxy'] is None:
@@ -79,7 +79,8 @@ def main():
             for p in (mask_path, master):
                 p.parent.mkdir(parents=True, exist_ok=True)
             mask.save(mask_path)
-            assert np.array_equal(np.asarray(Image.open(mask_path)), np.asarray(mask))
+            with Image.open(mask_path) as saved_mask:
+                assert np.array_equal(np.asarray(saved_mask), np.asarray(mask))
             torch.mps.synchronize()
             start = time.perf_counter()
             prediction = model(image, mask)
@@ -94,20 +95,27 @@ def main():
             assert np.array_equal(a[~selected], b[~selected])
             assert np.any(a[selected] != b[selected])
             result.save(master)
-            assert np.array_equal(np.asarray(Image.open(master)), b)
+            with Image.open(master) as saved_master:
+                assert np.array_equal(np.asarray(saved_master), b)
             target = stage / job['path']
             small = stage / job['small']['path']
             target.parent.mkdir(parents=True, exist_ok=True)
             quality = 80 if job['path'] in redfin else 78
-            subprocess.run(['magick', str(master), '-strip', '-quality', str(quality), str(target)], check=True)
             sw, sh = job['small']['size']
-            subprocess.run(['magick', str(master), '-resize', f'{sw}x{sh}!', '-strip', '-quality', '78', str(small)], check=True)
-            assert Image.open(target).size == image.size
-            assert list(Image.open(small).size) == job['small']['size']
+            # Single-pass decode of lossless PNG master for both large and small WebP tiers.
+            subprocess.run([
+                'magick', str(master),
+                '(', '+clone', '-strip', '-quality', str(quality), '-write', str(target), '+delete', ')',
+                '-resize', f'{sw}x{sh}!', '-strip', '-quality', '78', str(small),
+            ], check=True)
+            with Image.open(small) as small_im:
+                assert list(small_im.size) == job['small']['size']
             assert small.stat().st_size < 500000
             if job['path'].startswith('assets/listing/'):
                 assert target.stat().st_size < 500000, job['path']
-            delivered = np.asarray(Image.open(target).convert('RGB'))
+            with Image.open(target) as target_im:
+                assert target_im.size == image.size
+                delivered = np.asarray(target_im.convert('RGB'))
             delta = np.abs(delivered.astype('int16') - b.astype('int16'))[~selected]
             job.update(output_sha256=digest(target), master_sha256=digest(master),
                        mask_sha256=digest(mask_path), outside_mask_equal_before_encoding=True,
@@ -116,11 +124,13 @@ def main():
                        device='mps:0', cpu_fallback=False, inference_seconds=seconds,
                        delivery_quality=quality)
             job['small']['output_sha256'] = digest(small)
-        assert digest(source) == job['source_sha256']
-        assert digest(ROOT / job['path']) == job['source_sha256']
         report['images'].append(job)
-        (WORK / 'conversion.json').write_text(json.dumps(report, indent=2) + '\n')
         print(job['path'], 'clean unchanged' if job['mask_xyxy'] is None else 'staged; integrity PASS', flush=True)
+    # Final post-pass integrity check that originals and live website assets remained untouched.
+    for job in jobs:
+        assert digest(WORK / 'originals' / job['path']) == job['source_sha256']
+        assert digest(ROOT / job['path']) == job['source_sha256']
+    write_json_atomic(WORK / 'conversion.json', report)
     print('PASS: all masters staged; website untouched; visual review still required', flush=True)
 
 

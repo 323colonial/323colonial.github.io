@@ -27,6 +27,12 @@ SINCE = {
  10: 'IMAGE 1 shows the frame before this one, spring. Since then five weeks of growth have passed: the canopy and the ground are both visibly fuller and deeper green.',
 }
 
+SEC = {
+ 1: (3, 'It shows peak fall a month later. Its only job is to show which trees turn color first and where leaves collect. This frame comes long before it and looks much more like IMAGE 1.'),
+ 2: (3, 'It shows peak fall two weeks later. Its only job is to show which trees turn color first and where leaves collect. This frame is about halfway to it.'),
+ 4: (6, 'It shows midwinter. Its only job is to show the bare branches that appear where leaves have fallen. This frame still has half its leaves and has no snow.'),
+}
+
 def light(step, looks):
     """One sentence: where the light comes from for this camera, and what kind it is."""
     az, el = pilot.sun(step); rel = (az - looks + 180) % 360 - 180

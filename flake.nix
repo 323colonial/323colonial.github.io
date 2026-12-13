@@ -19,7 +19,7 @@
         in
         {
           default = pkgs.mkShell {
-            packages = [ nodejs pkgs.importNpmLock.hooks.linkNodeModulesHook ];
+            packages = [ nodejs pkgs.python3 pkgs.importNpmLock.hooks.linkNodeModulesHook ];
             # ESM imports ignore NODE_PATH: link locked packages into node_modules.
             npmDeps = pkgs.importNpmLock.buildNodeModules {
               inherit nodejs;

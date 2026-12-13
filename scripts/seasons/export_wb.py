@@ -14,15 +14,17 @@ from statistics import median
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from photo_wb import ROOT, OUT as REVIEWS, reference_rgb, reference_usable, warmth_gains
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+from _common import frame_label, image_size, parse_rmse, write_json_atomic, write_text_atomic
+from photo_wb import CLIPPING_REASON, HELD_INTERIORS, ROOT, OUT as REVIEWS, reference_rgb, reference_usable, warmth_gains
 from night_looks import digest
 
 OUT = REVIEWS/'export'
 DELIVERY = ROOT/'assets/seasons-next'
 FOLDERS = ('B-reviewed', 'kitchen-B-reviewed', 'interiors-B')
 CLIPPING_ACCEPTED = {'36-03', '37-06'}
-CLIPPING_REASON = 'More than2% newly clipped pixels; highlight review required'
 
 
 def interpolate_target(key, knots, values):
@@ -73,20 +75,15 @@ def jobs(manifest, selected):
 
 
 def label(key):
-    if not math.isfinite(key) or key < 0 or key >= 12 or key*2 != int(key*2):
-        raise ValueError('Invalid frame key')
-    return f'{int(key):02d}'+('h' if key % 1 else '')
+    return frame_label(key)
 
 
 def load(path):
-    return json.loads(path.read_text(), parse_constant=lambda v: (_ for _ in ()).throw(ValueError(v)))
+    return json.loads(path.read_text(encoding='utf-8'), parse_constant=lambda v: (_ for _ in ()).throw(ValueError(v)))
 
 
 def save(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, indent=2, allow_nan=False)+'\n')
-    temporary.replace(path)
+    write_json_atomic(path, value, indent=2, allow_nan=False)
 
 
 def command(*args):
@@ -94,7 +91,7 @@ def command(*args):
 
 
 def size(path):
-    return tuple(map(int, command('magick', 'identify', '-format', '%w %h', path).split()))
+    return image_size(path)
 
 
 def sample(path, patches):
@@ -185,13 +182,18 @@ def prepare(state):
     for path, before in state['source'].items():
         if digest(DELIVERY/path) not in (before, previous['outputs'].get(path, before)):
             raise ValueError('Unexpected local seasonal change: '+path)
+    all_recipe_views = sorted({name.split('-')[0] for recipe in recipes.values() for name in recipe['photos']})
+    held_photos = [v for v in all_recipe_views if v not in selected] + [v for v in HELD_INTERIORS if v not in selected and v not in all_recipe_views]
     report = dict(processor_sha256=digest(Path(__file__)), inputs_sha256=digest(OUT/'inputs.json'),
                   method='Reviewed PNG anchors; other frames fit interpolated log-R/B targets on elapsed shared-clock segments',
                   limits=['Frozen WebP-derived photographic inputs, not recovered raw detail', 'Global warmth only; no independent tint or window masks',
                           'No exhaustive transition or generative-fidelity certification'],
-                  held_photos=['17', '51', '52', '53', '30', '73'], owner_reviewed_clipping=sorted(CLIPPING_ACCEPTED),
+                  held_photos=held_photos, owner_reviewed_clipping=sorted(CLIPPING_ACCEPTED),
                   frames={}, outputs={})
     rows = []
+    original_samples = {}
+    original_sizes = {}
+    small_sizes = {}
     for view, key in jobs(manifest, selected):
         folder = selected[view]
         recipe = recipes[folder]
@@ -210,7 +212,9 @@ def prepare(state):
             patches = anchor.get('reference_patches', recipe['patches'][view])
         else:
             patches = recipe['patches'][view]
-            original = sample(ROOT/f'assets/listing/{view}.webp', patches)
+            if view not in original_samples:
+                original_samples[view] = sample(ROOT/f'assets/listing/{view}.webp', patches)
+            original = original_samples[view]
             values = [math.log(original[0]/original[2])]+[recipe['photos'][f'{view}-{phase:02d}']['target_log_rb'] for phase in (3, 6, 9)]
             target = interpolate_target(key, manifest['knots'], values)
             gains = warmth_gains(sample(src, patches), target)
@@ -225,25 +229,30 @@ def prepare(state):
         if abs(math.log(achieved[0]/achieved[2])-target) >= .02:
             raise ValueError('Output misses reference target: '+name)
         command('magick', master, '-strip', '-quality', '80', large)
-        sw, sh = size(ROOT/f'assets/listing/{view}-small.webp')
+        if view not in original_sizes:
+            original_sizes[view] = size(ROOT/f'assets/listing/{view}.webp')
+            small_sizes[view] = size(ROOT/f'assets/listing/{view}-small.webp')
+        sw, sh = small_sizes[view]
         command('magick', large, '-resize', f'{sw}x{sh}!', '-strip', '-quality', '78', small)
-        if size(large) != size(src) or size(src) != size(ROOT/f'assets/listing/{view}.webp') or size(small) != (sw, sh):
+        large_dim = size(large)
+        src_dim = size(src)
+        if large_dim != src_dim or src_dim != original_sizes[view] or size(small) != (sw, sh):
             raise ValueError('Dimension drift: '+name)
         metric = subprocess.run(['magick', 'compare', '-metric', 'RMSE', str(master), str(large), 'null:'], capture_output=True, text=True)
         if metric.returncode not in (0, 1):
             raise RuntimeError(metric.stderr)
-        rmse = float(metric.stderr.split('(')[-1].split(')')[0])
+        rmse = parse_rmse(metric.stderr)
         if rmse > .035:
             raise ValueError('Unexpected encoding loss: '+name)
         report['frames'][name] = dict(anchor=bool(anchor), recipe=folder, source_sha256=digest(src), master_sha256=digest(master),
             target_log_rb=target, reference_patches=patches, gains=gains, clipping=clipping, encoding_rmse=rmse,
-            dimensions=size(large), small_dimensions=(sw, sh), before_bytes=src.stat().st_size, after_bytes=large.stat().st_size)
+            dimensions=large_dim, small_dimensions=(sw, sh), before_bytes=src.stat().st_size, after_bytes=large.stat().st_size)
         for path in (large, small):
             report['outputs'][str(path.relative_to(OUT/'candidates'))] = digest(path)
         rows.append(f'<h2>Photo{view} · phase{key} · {"approved anchor" if anchor else "interpolated target"}</h2><div>'
                     f'<img src="source/{name}.webp" alt="Photo{view} phase{key} before"><img src="candidates/{name}.webp" alt="Photo{view} phase{key} corrected"></div>')
     save(OUT/'report.json', report)
-    (OUT/'review.html').write_text('<!doctype html><html lang="en"><meta charset="utf-8"><title>Approved warmth exports</title>'
+    write_text_atomic(OUT/'review.html', '<!doctype html><html lang="en"><meta charset="utf-8"><title>Approved warmth exports</title>'
         '<style>body{font:16px system-ui;margin:24px}div{display:flex}img{width:50%;height:auto}</style>'
         '<h1>Approved warmth exports · before / corrected</h1><p>Frozen before source at left; locally prepared export at right. '
         'Original/gallery images unchanged. No deployment. Unreliable porch transfers and basement excluded.</p>'+''.join(rows)+'</html>')
@@ -266,8 +275,12 @@ def run():
         for path in report['outputs']:
             target = DELIVERY/path
             temporary = target.with_suffix('.wb-tmp')
-            shutil.copy2(OUT/'candidates'/path, temporary)
-            temporary.replace(target)
+            try:
+                shutil.copy2(OUT/'candidates'/path, temporary)
+                temporary.replace(target)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
     if args.apply or args.check:
         for path, before in state['source'].items():
             if digest(DELIVERY/path) != report['outputs'].get(path, before):

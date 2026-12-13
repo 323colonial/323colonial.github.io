@@ -7,18 +7,31 @@ EDGE = ['-colorspace', 'Gray', '-canny', '0x1+8%+22%', '-blur', '0x1.2']
 
 def run(*a): return subprocess.run(a, capture_output=True, text=True)
 
+
+def _checked(result, ok=(0,)):
+    if result.returncode not in ok:
+        raise RuntimeError(f'Command failed ({result.returncode}): {result.args}: {result.stderr.strip()}')
+    return result
+
+
 def measure(master, gen, tmp):
-    w, h = map(int, run('magick', 'identify', '-format', '%w %h', master).stdout.split())
+    dims = _checked(run('magick', 'identify', '-format', '%w %h', master)).stdout.split()
+    w, h = map(int, dims)
+    if w < P + 2 * R + 25 or h < P + 2 * R + 22:
+        return w, h, []
     me, ge = f'{tmp}/m.png', f'{tmp}/g.png'
-    run('magick', master, *EDGE, me); run('magick', gen, *EDGE, ge)
-    pts = [(x, y) for y in range(R + 8, h - P - R - 8, (h - P - 2 * R - 16) // 6) for x in range(R + 8, w - P - R - 8, (w - P - 2 * R - 16) // 9)]
+    _checked(run('magick', master, *EDGE, me))
+    _checked(run('magick', gen, *EDGE, ge))
+    step_y = max(1, (h - P - 2 * R - 16) // 6)
+    step_x = max(1, (w - P - 2 * R - 16) // 9)
+    pts = [(x, y) for y in range(R + 8, h - P - R - 8, step_y) for x in range(R + 8, w - P - R - 8, step_x)]
     def one(i):
         x, y = pts[i]; a, b = f'{tmp}/p{i}.png', f'{tmp}/s{i}.png'
-        run('magick', me, '-crop', f'{P}x{P}+{x}+{y}', '+repage', a)
-        m = run('magick', a, '-format', '%[fx:mean]', 'info:').stdout
+        _checked(run('magick', me, '-crop', f'{P}x{P}+{x}+{y}', '+repage', a))
+        m = _checked(run('magick', a, '-format', '%[fx:mean]', 'info:')).stdout
         if float(m or 0) < 0.035: return None                      # too little structure
-        run('magick', ge, '-crop', f'{P + 2 * R}x{P + 2 * R}+{x - R}+{y - R}', '+repage', b)
-        r = run('magick', 'compare', '-metric', 'NCC', '-subimage-search', b, a, 'null:').stderr
+        _checked(run('magick', ge, '-crop', f'{P + 2 * R}x{P + 2 * R}+{x - R}+{y - R}', '+repage', b))
+        r = _checked(run('magick', 'compare', '-metric', 'NCC', '-subimage-search', b, a, 'null:'), ok=(0, 1)).stderr
         g = re.search(r'([\d.eE+-]+)\s*(?:\(([\d.]+)\))?\s*@\s*(-?\d+),(-?\d+)', r)
         if not g: return None
         return (x + P / 2, y + P / 2, int(g.group(3)) - R, int(g.group(4)) - R, float(g.group(2) or g.group(1)))
@@ -63,14 +76,14 @@ def main(master, gen, out):
         info = {'patches': len(res), 'inliers': len(rows)}
         if f and len(rows) < 12: f = None          # too few matching edges to trust a correction; applying one can stretch the frame
         if not f:
-            run('magick', gen, out); info['applied'] = False; print(json.dumps(info)); return
+            _checked(run('magick', gen, out)); info['applied'] = False; print(json.dumps(info)); return
         fx, fy = f
         d = lambda x, y: (fx[0] * x + fx[1] * y + fx[2], fy[0] * x + fy[1] * y + fy[2])
         corners = [(0, 0), (w, 0), (0, h), (w, h)]
         info['corner_shift_px'] = [[round(v, 2) for v in d(*c)] for c in corners]
         info['max_shift_px'] = round(max((dx * dx + dy * dy) ** .5 for dx, dy in map(lambda c: d(*c), corners)), 2)
         cp = ' '.join(f'{x + d(x, y)[0]:.3f},{y + d(x, y)[1]:.3f} {x},{y}' for x, y in corners[:3])   # generated -> master
-        run('magick', gen, '-virtual-pixel', 'mirror', '-filter', 'Lanczos', '-distort', 'Affine', cp, '+repage', out)
+        _checked(run('magick', gen, '-virtual-pixel', 'mirror', '-filter', 'Lanczos', '-distort', 'Affine', cp, '+repage', out))
         # residual after correction, same patches
         w2, h2, res2 = measure(master, out, tmp)
         good = [(r[2] ** 2 + r[3] ** 2) ** .5 for r in res2 if any(abs(r[0] - q[0]) < 1 and abs(r[1] - q[1]) < 1 for q in rows)]

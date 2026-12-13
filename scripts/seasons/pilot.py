@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """colonial-66v pilot: Nano Banana 2.1 seasonal edits. Private working script; outputs stay under .pi/artifacts."""
-import base64, datetime as dt, hashlib, json, math, os, subprocess, sys, time, urllib.request, urllib.error
+import base64, datetime as dt, json, math, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = str(Path(__file__).resolve().parent)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from _common import digest, digest_bytes, frame_label, image_size, write_json_atomic
+from image_parts import call_gemini
+
 ROOT = str(Path(HERE).parents[1])
 OUT = str(Path(os.environ.get('COLONIAL_SEASONS_WORK', f'{ROOT}/.pi/artifacts/seasons')).resolve())
-if Path(OUT).is_relative_to(ROOT) and not Path(OUT).is_relative_to(Path(ROOT) / '.pi/artifacts'):
+if Path(OUT).is_relative_to(Path(ROOT)) and not Path(OUT).is_relative_to(Path(ROOT) / '.pi/artifacts'):
     raise ValueError('Season scratch must be outside the repository or under .pi/artifacts')
 MODEL = 'gemini-nano-banana-2.1'
 LAT, LON = 39.6265, -78.2272          # Berkeley Springs, WV
@@ -38,28 +43,48 @@ HALF = {  # extra frames for the special house exteriors, where snow and ground 
  8.5: (8.5, None, 'early spring', (4, 2, 7, 6), 'Early April, the first minutes after sunrise. The sun is barely above the horizon: weak, warm, nearly horizontal light with very long soft shadows. Snow is down to about 10%, small remnants in deep shade, none on the roof. Grass is mixed straw, olive and new green. Buds and the first small leaves on about 35% of the canopy.'),
  9.5: (9.5, None, 'mid spring', (5, 2, 7, 44), 'Early May, golden morning easing toward full daylight. Snow is gone. Fresh light-green leaves at about 70% canopy density. Lawn a fuller soft green, still mixed and natural, with the last dew. Clear pale-blue sky.'),
 }
-def S(step): return HALF[step] if step in HALF else STEPS[int(step)]
-def lab(step): return f'{int(step):02d}' + ('h' if step % 1 else '')
+def S(step):
+    if step in HALF:
+        return HALF[step]
+    if isinstance(step, bool) or step != int(step) or not (0 <= int(step) < len(STEPS)):
+        raise ValueError(f'Invalid seasonal step: {step}')
+    return STEPS[int(step)]
+
+
+def lab(step):
+    return frame_label(step)
+
 
 def hero_ref(step):
     for p in (f'{OUT}/review/img/01/{lab(step)}.webp', f'{OUT}/hero/{lab(step)}.png'):
-        if os.path.exists(p): return p
-    return f'{ROOT}/{S(step)[1]}'
+        if os.path.exists(p):
+            return p
+    rel = S(step)[1]
+    if rel is None:
+        raise FileNotFoundError(f'No approved hero reference for half-step {step}')
+    return f'{ROOT}/{rel}'
 
-def sun(step):
-    m, d, h, mi = S(step)[3]
+
+def solar_position(m, d, h, mi):
     t = dt.datetime(2026, m, d, h, mi, tzinfo=TZ).astimezone(dt.timezone.utc)
     n = (t - dt.datetime(2000, 1, 1, 12, tzinfo=dt.timezone.utc)).total_seconds() / 86400
-    L = math.radians((280.46 + 0.9856474 * n) % 360); g = math.radians((357.528 + 0.9856003 * n) % 360)
+    L = math.radians((280.46 + 0.9856474 * n) % 360)
+    g = math.radians((357.528 + 0.9856003 * n) % 360)
     lam = L + math.radians(1.915) * math.sin(g) + math.radians(0.02) * math.sin(2 * g)
     eps = math.radians(23.439 - 0.0000004 * n)
-    ra = math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam)); dec = math.asin(math.sin(eps) * math.sin(lam))
+    ra = math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam))
+    dec = math.asin(math.sin(eps) * math.sin(lam))
     gmst = (18.697374558 + 24.06570982441908 * n) % 24
     ha = math.radians((gmst * 15 + LON) % 360) - ra
     lat = math.radians(LAT)
     el = math.asin(math.sin(lat) * math.sin(dec) + math.cos(lat) * math.cos(dec) * math.cos(ha))
     az = math.atan2(-math.sin(ha), math.tan(dec) * math.cos(lat) - math.sin(lat) * math.cos(ha))
-    return round(math.degrees(az) % 360), round(math.degrees(el))
+    return math.degrees(az) % 360, math.degrees(el)
+
+
+def sun(step):
+    az, el = solar_position(*S(step)[3])
+    return round(az), round(el)
 
 def compass(az):
     return ['north', 'north-northeast', 'northeast', 'east-northeast', 'east', 'east-southeast', 'southeast', 'south-southeast', 'south',
@@ -198,28 +223,40 @@ def prompt(pos, step, nrefs):
     return s
 
 def call(parts, aspect, tries=3):
-    body = {'contents': [{'role': 'user', 'parts': parts}], 'generationConfig': {'responseModalities': ['IMAGE'], 'imageConfig': {'aspectRatio': aspect, 'imageSize': '2K'}}}
-    req = urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent', data=json.dumps(body).encode(),
-        headers={'x-goog-api-key': os.environ['GEMINI_API_KEY'], 'Content-Type': 'application/json'})
-    for i in range(tries):
-        try:
-            r = json.load(urllib.request.urlopen(req, timeout=300))
-            for c in r.get('candidates', []):
-                for part in c.get('content', {}).get('parts', []):
-                    if 'inlineData' in part: return base64.b64decode(part['inlineData']['data']), r.get('usageMetadata', {})
-            err = json.dumps(r)[:300]
-        except urllib.error.HTTPError as e: err = f'HTTP {e.code} {e.read().decode()[:300]}'
-        except Exception as e: err = repr(e)
-        time.sleep(5 * (i + 1))
-    raise RuntimeError(err)
+    return call_gemini(MODEL, parts, aspect, timeout=300, tries=tries)
 
 CANVAS = {'3:2': '2528x1696', '4:3': '2400x1792', '16:9': '2752x1536'}
+
 
 def align_twice(master, stem):
     first = subprocess.run((sys.executable, f'{HERE}/align.py', master, stem + '-full.png', stem + '-a.png'), capture_output=True, text=True).stdout.strip()
     second = subprocess.run((sys.executable, f'{HERE}/align.py', master, stem + '-a.png', stem + '.png'), capture_output=True, text=True).stdout.strip()
     os.remove(stem + '-a.png')
     return first, second
+
+
+def align_once(master, src, dst):
+    out = subprocess.run((sys.executable, f'{HERE}/align.py', master, src, dst), capture_output=True, text=True).stdout.strip()
+    return json.loads(out) if out else {}
+
+
+def run_edit_and_align(parts, aspect, align_master, stem, width, height, *, retries=1, min_inliers=0, two_pass=True):
+    """Run Gemini edit, resize to (width, height), and align to align_master."""
+    Path(stem).parent.mkdir(parents=True, exist_ok=True)
+    j, usage = {}, {}
+    for attempt in range(1, retries + 1):
+        raw, usage = call(parts, aspect)
+        Path(stem + '-raw.jpg').write_bytes(raw)
+        subprocess.run(['magick', stem + '-raw.jpg', '-resize', f'{width}x{height}!', stem + '-full.png'], check=True)
+        if two_pass:
+            _, al = align_twice(align_master, stem)
+            j = json.loads(al) if al else {}
+        else:
+            j = align_once(align_master, stem + '-full.png', stem + '.png')
+        if not min_inliers or j.get('inliers', 0) >= min_inliers:
+            break
+    return j, usage, attempt
+
 
 def img_part(path, fit=None):
     # fit: scale the master to the model's exact canvas shape so the model has nothing to crop
@@ -231,7 +268,8 @@ MOSS = ' The LAST image is a real photograph of this property\'s own ground in l
 def generate(pos, step, tag, extra_refs=()):
     if not tag or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in tag):
         raise ValueError('Tag must contain only letters, digits, hyphens or underscores')
-    if not Path(OUT, tag, f'{pos:02d}').resolve().is_relative_to(OUT):
+    out_root = Path(OUT).resolve()
+    if not Path(out_root, tag, f'{pos:02d}').resolve().is_relative_to(out_root):
         raise ValueError('Generation output escapes scratch directory')
     master = f'{ROOT}/assets/listing/{pos:02d}.webp'
     p = PHOTOS[pos]
@@ -240,14 +278,17 @@ def generate(pos, step, tag, extra_refs=()):
     if p['kind'] in ('exterior', 'outlook') and int(step) in (2, 3, 4): refs.append(f'{OUT}/refs/moss-ref.png'); text += MOSS
     d = f'{OUT}/{tag}/{pos:02d}'; os.makedirs(d, exist_ok=True)
     raw, usage = call([{'text': text}, img_part(master, CANVAS[p['aspect']])] + [img_part(r) for r in refs], p['aspect'])
-    rawp = f'{d}/{lab(step)}-raw.jpg'; open(rawp, 'wb').write(raw)
-    w, h = subprocess.run(['magick', 'identify', '-format', '%w %h', master], capture_output=True, text=True).stdout.split()
+    rawp = f'{d}/{lab(step)}-raw.jpg'; Path(rawp).write_bytes(raw)
+    w, h = image_size(master)
     outp = f'{d}/{lab(step)}.png'
     subprocess.run(['magick', rawp, '-resize', f'{w}x{h}!', outp], check=True)   # model fits the frame to its canvas; undo that
-    json.dump({'position': pos, 'step': step, 'model': MODEL, 'prompt': text, 'refs': [os.path.relpath(r, ROOT) for r in refs],
-               'master': os.path.relpath(master, ROOT), 'master_sha256': hashlib.sha256(open(master, 'rb').read()).hexdigest(),
-               'raw_sha256': hashlib.sha256(raw).hexdigest(), 'usage': usage, 'generated': dt.datetime.now().isoformat(timespec='seconds')},
-              open(f'{d}/{lab(step)}.json', 'w'), indent=1)
+    write_json_atomic(f'{d}/{lab(step)}.json', {
+        'position': pos, 'step': step, 'model': MODEL, 'prompt': text,
+        'refs': [os.path.relpath(r, ROOT) for r in refs],
+        'master': os.path.relpath(master, ROOT), 'master_sha256': digest(master),
+        'raw_sha256': digest_bytes(raw), 'usage': usage,
+        'generated': dt.datetime.now().isoformat(timespec='seconds'),
+    }, indent=1)
     return pos, step, usage.get('totalTokenCount')
 
 def neighbors(pos, step):
@@ -256,6 +297,8 @@ def neighbors(pos, step):
     return [f'{OUT}/review/img/{pos:02d}/{lab(k)}.webp' for k in (lo, hi)]
 
 if __name__ == '__main__':
+    if len(sys.argv) < 2:
+        raise SystemExit('Usage: pilot.py sun | pilot.py TAG POS:STEP ...')
     if sys.argv[1] == 'sun':
         for s in STEPS: print(s[0], s[2], '%02d-%02d %02d:%02d' % s[3], sun(s[0]), '|', sun_text(s[0]))
     else:

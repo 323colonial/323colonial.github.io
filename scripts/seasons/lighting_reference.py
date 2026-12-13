@@ -10,11 +10,15 @@ blender -b --python-exit-code 1 -P scripts/seasons/lighting_reference.py -- --in
 Uses retained local walkthrough inputs; no network, generation or publication.
 """
 import datetime as dt
-import hashlib
 import json
 import math
 from pathlib import Path
 import sys
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+from _common import digest, interpolate, write_json_atomic
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / '.pi/artifacts/colonial-66v-lighting'
@@ -66,27 +70,14 @@ def sun_direction(azimuth, elevation):
     return (-math.sin(az)*math.cos(el), -math.cos(az)*math.cos(el), math.sin(el))
 
 
-def interpolate(value, anchors):
-    if value <= anchors[0][0]:
-        return anchors[0][1]
-    for (a, x), (b, y) in zip(anchors, anchors[1:]):
-        if value <= b:
-            return x + (y-x)*(value-a)/(b-a)
-    return anchors[-1][1]
-
-
 def season(key):
-    sys.path.insert(0, str(ROOT / 'scripts/seasons'))
     import pilot
     import light
     # Reuse only pure schedule/solar helpers. No generator entry point is called.
-    original = pilot.STEPS[0]
-    try:
-        pilot.STEPS[0] = (0, '', '', (10, 1, 10, 0), '')
-        az, el = pilot.sun(key)
-        local = dt.datetime(2026, *pilot.S(key)[3], tzinfo=pilot.TZ)
-    finally:
-        pilot.STEPS[0] = original
+    ymdhm = (10, 1, 10, 0) if key == 0 else pilot.S(key)[3]
+    az_f, el_f = pilot.solar_position(*ymdhm)
+    az, el = round(az_f), round(el_f)
+    local = dt.datetime(2026, *ymdhm, tzinfo=pilot.TZ)
     total = 10**light.loglux(el)
     diffuse_fraction = .3 if el > 10 else .6
     sky = total if el <= 0 else total * diffuse_fraction
@@ -104,6 +95,7 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
     import numpy as np
     import runpy
     from mathutils import Vector
+    from blender_io import configure_agx, load_exr, save_float_image
 
     out = OUT/'interiors' if interiors else OUT/'kitchen' if kitchen else OUT/'areas' if areas else OUT/'timeline' if timeline else OUT
     keys = TIMELINE if timeline else (0, 3, 6, 9)
@@ -126,11 +118,7 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
     sc.cycles.seed = 66
     sc.render.resolution_percentage = 100
     sc.render.resolution_x, sc.render.resolution_y = 640, 426
-    sc.view_settings.view_transform = 'AgX'
-    sc.view_settings.look = 'AgX - Medium High Contrast'
-    sc.view_settings.exposure = 4
-    sc.view_settings.gamma = 1
-    sc.view_settings.use_white_balance = False
+    configure_agx(sc, 'AgX - Medium High Contrast', 4)
     camera = bpy.data.objects.new('reference_camera', bpy.data.cameras.new('reference_camera'))
     sc.collection.objects.link(camera)
     sc.camera = camera
@@ -146,21 +134,13 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
         sc.render.filepath = str(out / (name + '.exr'))
         bpy.ops.render.render(write_still=True)
         rendered = Path(sc.render.filepath)
-        component_hashes[rendered.name] = hashlib.sha256(rendered.read_bytes()).hexdigest()
-        image = bpy.data.images.load(sc.render.filepath, check_existing=False)
-        pixels = np.array(image.pixels[:], dtype=np.float32).reshape(
-            sc.render.resolution_y, sc.render.resolution_x, 4)
-        bpy.data.images.remove(image)
-        assert np.isfinite(pixels).all() and pixels[:, :, :3].max() > 0, name
+        component_hashes[rendered.name] = digest(rendered)
+        pixels = load_exr(rendered)
+        assert pixels[:, :, :3].max() > 0, name
         return pixels
 
     def save_display(name, pixels):
-        h, w, _ = pixels.shape
-        im = bpy.data.images.new(name, w, h, alpha=True, float_buffer=True)
-        im.pixels.foreach_set(pixels.ravel())
-        sc.render.image_settings.file_format = 'PNG'
-        im.save_render(str(out / (name + '.png')), scene=sc)
-        bpy.data.images.remove(im)
+        save_float_image(sc, name, out / (name + '.png'), pixels, file_format='PNG')
 
     def set_source(data, flux, kelvin):
         rgb = cct_rgb(kelvin)
@@ -393,7 +373,7 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
                 card.visible_shadow = False
                 card.visible_diffuse = False
                 card.visible_glossy = False
-    provenance = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+    provenance = {str(p.relative_to(ROOT)): digest(p)
                   for p in [Path(__file__), ROOT/'scripts/walkthrough/plan.json',
                             ROOT/'scripts/seasons/pilot.py', ROOT/'scripts/seasons/light.py',
                             *sorted((ROOT/'scripts/walkthrough').glob('*.py'))]}
@@ -401,7 +381,7 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
     lattice_path = Path(bpy.path.abspath(lattice.filepath))
     report = dict(calibration=calibration, fixtures=inventory, cameras=views,
                   component_sha256=component_hashes,
-                  lattice_alpha=dict(path=str(lattice_path), sha256=hashlib.sha256(lattice_path.read_bytes()).hexdigest()),
+                  lattice_alpha=dict(path=str(lattice_path), sha256=digest(lattice_path)),
                   source_hashes=provenance, blender=bpy.app.version_string,
                   seasons=[season(k) for k in keys], reflectance=reflectance,
                   exposure=4, view_transform='AgX - Medium High Contrast', white_balance='fixed linear sRGB / D65; no adaptive WB',
@@ -411,7 +391,7 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
                                'lamp/daylight multipliers are sensitivity examples, not full count/glazing uncertainty coverage',
                                'components independently denoised; linear sums are approximate',
                                'peripheral fixtures/texture reflectances approximate; not full-house photometry'], results={})
-    (out/'inputs.json').write_text(json.dumps(report, indent=2)+'\n')
+    write_json_atomic(out/'inputs.json', report)
     assert len([i for i in inventory if i['label'] == 'recessed' and i['position_m'][2] > 5]) >= 6
     if check_only:
         print('PASS physical math/renderer calibration and source setup', flush=True)
@@ -461,7 +441,7 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
     for view in views:
         pose(view)
         coords = samples_on_paint()
-        (out/f'{view}-sample-pixels.json').write_text(json.dumps(coords))
+        write_json_atomic(out/f'{view}-sample-pixels.json', coords, indent=None)
         lamps = {}
         bg.inputs['Strength'].default_value = 0
         sun.energy = 0
@@ -495,7 +475,7 @@ def run(check_only=False, timeline=False, areas=False, kitchen=False, interiors=
             for material in row['physical']:
                 row['physical'][material]['lamp_fraction_Y'] = row['lamps'][material]['luminance']/row['physical'][material]['luminance']
             report['results'][f'{view}-{label}'] = row
-            (out/'results.json').write_text(json.dumps(report, indent=2)+'\n')
+        write_json_atomic(out/'results.json', report)
     print('PASS private reference rendered; no delivered assets changed by script', flush=True)
 
 

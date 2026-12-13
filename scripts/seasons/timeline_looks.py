@@ -8,23 +8,14 @@ import math
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+from _common import write_json_atomic, write_text_atomic
 from lighting_reference import ROOT, OUT, TIMELINE, cct_rgb, luminance
 from night_looks import (VIEWS, RGB_XYZ, XYZ_RGB, BRADFORD, BRADFORD_INVERSE,
-                        matrix_product, transform, adaptation, digest)
-
-RGB_CONES = matrix_product(BRADFORD, RGB_XYZ)
-CONES_RGB = matrix_product(XYZ_RGB, BRADFORD_INVERSE)
-
-
-def white_gains(source, target):
-    a, b = transform(RGB_CONES, source), transform(RGB_CONES, target)
-    return tuple(y/x for x, y in zip(a, b))
-
-
-def matrix_from_gains(gains):
-    scaled = tuple(tuple(gains[i]*v for v in row) for i, row in enumerate(RGB_CONES))
-    return matrix_product(CONES_RGB, scaled)
+                         RGB_CONES, CONES_RGB, white_gains, matrix_from_gains,
+                         matrix_product, transform, adaptation, digest)
 
 
 def treatments(whites, night_index, target):
@@ -62,11 +53,12 @@ def run():
     import bpy
     import numpy as np
     import subprocess
+    from blender_io import configure_agx, load_exr
 
     source = OUT/'timeline'
     destination = source/'looks'
     record_path = source/'results.json'
-    physical = json.loads(record_path.read_text())
+    physical = json.loads(record_path.read_text(encoding='utf-8'))
     assert [s['key'] for s in physical['seasons']] == list(TIMELINE)
     assert len(physical['results']) == len(TIMELINE)*len(VIEWS), 'incomplete physical render'
     for path, expected in physical['source_hashes'].items():
@@ -85,11 +77,7 @@ def run():
     looks = {name: treatments(whites, night_index, k) for name, k in (('B', 3250), ('C', 3500))}
     coolest = physical['seasons'][looks['B'][0]]
     sc = bpy.context.scene
-    sc.view_settings.view_transform = 'AgX'
-    sc.view_settings.look = physical['view_transform']
-    sc.view_settings.exposure = physical['exposure']
-    sc.view_settings.gamma = 1
-    sc.view_settings.use_white_balance = False
+    configure_agx(sc, physical['view_transform'], physical['exposure'])
     report = dict(coolest=coolest, ranking='highest B/R of equal-view normalized ceiling illuminant proxy',
                   illuminant_proxies=whites, physical_record_sha256=digest(record_path),
                   script_sha256=digest(Path(__file__)), shared_math_sha256=digest(ROOT/'scripts/seasons/night_looks.py'),
@@ -111,12 +99,7 @@ def run():
 
     def load(path):
         report['inputs'][str(path.relative_to(ROOT))] = verify_component(path, physical['component_sha256'][path.name])
-        im = bpy.data.images.load(str(path), check_existing=False)
-        w, h = im.size
-        pixels = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
-        bpy.data.images.remove(im)
-        assert np.isfinite(pixels).all()
-        return pixels
+        return load_exr(path)
 
     for view in VIEWS:
         lamps = load(source/f'{view}-lamps-2700.exr')
@@ -159,7 +142,7 @@ def run():
         rows = ''.join('<tr><th scope="row">'+str(s['key'])+'<br><small>'+s['local'][5:16].replace('T',' ')+'</small></th>'+''.join(
             f'<td><a href="{v}-{s["label"]}-{name}.jpg"><img loading="lazy" width="640" height="426" src="{v}-{s["label"]}-{name}.jpg" alt="View {v}, phase {s["key"]}, treatment {name}"></a></td>'
             for v in VIEWS)+'</tr>' for s in physical['seasons'])
-        (destination/f'{name}.html').write_text('''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+        write_text_atomic(destination/f'{name}.html', '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Loft 18-point progression</title><style>body{font:16px system-ui;margin:24px;background:#fafafa;color:#222}p{max-width:1100px;line-height:1.5}table{width:100%;table-layout:fixed;border-collapse:collapse}th{padding:8px}th:first-child{width:105px}td{padding:2px}img{display:block;width:100%;height:auto}small{font-weight:normal}a{color:#174b87}</style>'''+
             f'<h1>18-point loft progression · {name} '+('primary' if name=='B' else 'alternate')+'</h1>'+
             f'<p><a href="B.html">B primary</a> · <a href="C.html">C alternate</a> · <a href="{name}-overview.jpg">All 18 phases overview</a> · <a href="recipe.json">Numerical recipe</a></p>'+
@@ -168,7 +151,7 @@ def run():
             '<table><thead><tr><th>Phase · local time</th>'+''.join(f'<th>View {v}</th>' for v in VIEWS)+'</tr></thead><tbody>'+rows+'</tbody></table></html>')
         for filename in (f'{name}-overview.jpg', f'{name}.html'):
             report['auxiliary_outputs'][filename] = digest(destination/filename)
-    (destination/'recipe.json').write_text(json.dumps(report, indent=2)+'\n')
+    write_json_atomic(destination/'recipe.json', report)
     print(f'PASS 144 appearance previews; coolest phase={coolest["key"]}; exact B/C night endpoints; cyclic curve', flush=True)
 
 

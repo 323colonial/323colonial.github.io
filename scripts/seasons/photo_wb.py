@@ -13,11 +13,15 @@ from statistics import median
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+from _common import image_size, write_json_atomic, write_text_atomic
 from lighting_reference import ROOT, OUT as MODEL, TIMELINE, luminance
 from night_looks import digest
 
 OUT = ROOT/'.pi/artifacts/colonial-66v-photo-wb'
+CLIPPING_REASON = 'More than2% newly clipped pixels; highlight review required'
 GROUPS = {'loft': ('21', '22', '57', '59'), 'great-room': ('02', '12', '13', '14')}
 MODEL_VIEWS = {'loft': ('21', '22', '57', '59'), 'great-room': ('02', '45')}
 KITCHEN_TARGETS = {'05': 'kitchen', '35': 'great-room', '47': 'kitchen', '48': 'kitchen'}
@@ -144,6 +148,7 @@ def run(look='C', kitchen=False, interiors=False):
     import bpy
     import numpy as np
     import subprocess
+    from blender_io import configure_agx, load_exr, save_float_image
 
     assert look in ('B', 'C')
     new_rooms = kitchen or interiors
@@ -197,34 +202,25 @@ def run(look='C', kitchen=False, interiors=False):
         inputs[key] = digest(path)
         if baseline and key in baseline['inputs']:
             assert inputs[key] == baseline['inputs'][key], f'C reference input changed: {path}'
-        w, h = map(int, subprocess.check_output(['magick', 'identify', '-format', '%w %h', str(path)]).split())
+        w, h = image_size(path)
         raw = subprocess.check_output(['magick', str(path), '-alpha', 'off', '-colorspace', 'RGB', '-depth', '16', '-endian', 'LSB', 'rgb:-'])
         return np.frombuffer(raw, dtype='<u2').reshape(h, w, 3).astype(float)/65535
 
     sc = bpy.context.scene
-    sc.view_settings.view_transform = 'AgX'
-    sc.view_settings.look = physical['view_transform']
     # One lower diagnostic exposure avoids fitting warmth from blown-out model paint.
-    sc.view_settings.exposure = physical['exposure']-2
+    configure_agx(sc, physical['view_transform'], physical['exposure']-2,
+                  file_format='PNG', color_mode='RGB', color_depth='16')
     report['model_sampling_exposure'] = sc.view_settings.exposure
     # Warm bathroom blue is valid near .006 linear; .025 rejected every sample.
     sample_floor = .005 if interiors else .025
     report['model_sample_floor'] = sample_floor
-    sc.view_settings.gamma = 1
-    sc.view_settings.use_white_balance = False
-    sc.render.image_settings.file_format = 'PNG'
-    sc.render.image_settings.color_mode = 'RGB'
-    sc.render.image_settings.color_depth = '16'
 
     def component(name):
         path = source/f'{name}.exr'
-        assert digest(path) == physical['component_sha256'][path.name], path
-        inputs[str(path.relative_to(ROOT))] = digest(path)
-        im = bpy.data.images.load(str(path), check_existing=False)
-        w, h = im.size
-        a = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
-        bpy.data.images.remove(im)
-        return a
+        h_val = digest(path)
+        assert h_val == physical['component_sha256'][path.name], path
+        inputs[str(path.relative_to(ROOT))] = h_val
+        return load_exr(path)
 
     for group, views in model_views.items():
         deltas = []
@@ -250,21 +246,15 @@ def run(look='C', kitchen=False, interiors=False):
                 a[:, :, :3] = a[:, :, :3] @ np.array(looks['treatments'][look]['knot_matrices'][TIMELINE.index(key)]).T
                 a[:, :, 3] = 1
                 h, w, _ = a.shape
-                im = bpy.data.images.new('C_area_display', w, h, alpha=True, float_buffer=True)
-                im.pixels.foreach_set(a.ravel())
                 path = out/f'model-{view}-{key:02d}-{look}.png'
-                im.save_render(str(path), scene=sc)
-                bpy.data.images.remove(im)
+                save_float_image(sc, 'C_area_display', path, a, file_format='PNG')
                 # Ray coordinates use Blender's bottom-origin; decoded images use top-origin.
                 samples.append(load(path)[h-1-yy, xx])
                 if new_rooms:
                     total[:, :, :3] = total[:, :, :3] @ np.array(looks['treatments']['C']['knot_matrices'][TIMELINE.index(key)]).T
                     total[:, :, 3] = 1
-                    im = bpy.data.images.new('C_kitchen_display', w, h, alpha=True, float_buffer=True)
-                    im.pixels.foreach_set(total.ravel())
                     c_path = out/f'model-{view}-{key:02d}-C.png'
-                    im.save_render(str(c_path), scene=sc)
-                    bpy.data.images.remove(im)
+                    save_float_image(sc, 'C_kitchen_display', c_path, total, file_format='PNG')
                     c_samples.append(load(c_path)[h-1-yy, xx])
                 elif baseline:
                     c_samples.append(load(OUT/f'model-{view}-{key:02d}-C.png')[h-1-yy, xx])
@@ -305,6 +295,7 @@ def run(look='C', kitchen=False, interiors=False):
         shifts = {group: look_shifts(baseline['photo_shifts'][group], report['model'][group]['look_difference']) for group in groups} if baseline else photo_shifts(
             {group: report['model'][group]['relative_warmth'] for group in groups})
     report['photo_shifts'] = shifts
+    original_cache = {}
     for group in groups:
         rows = []
         for phase_index, key in enumerate((3, 6, 9), 1):
@@ -319,7 +310,9 @@ def run(look='C', kitchen=False, interiors=False):
                 shift = shifts[reference_area]
                 original_path = ROOT/f'assets/listing/{view}.webp'
                 current_path = ROOT/f'assets/seasons-next/{view}/{key:02d}.webp'
-                original, current = load(original_path), load(current_path)
+                if view not in original_cache:
+                    original_cache[view] = load(original_path)
+                original, current = original_cache[view], load(current_path)
                 assert original.shape == current.shape, view
                 def sample(image, rectangles=rectangles):
                     patches = []
@@ -347,13 +340,14 @@ def run(look='C', kitchen=False, interiors=False):
                 adjusted = np.clip(adjusted, 0, 1)
                 achieved, achieved_patches = sample(adjusted)
                 if not unchanged:
+                    assert achieved[0] > 0 and achieved[2] > 0, f'Zero channel in reference: {view}-{key}'
                     assert abs(math.log(achieved[0]/achieved[2])-target) < .02, f'Clipped reference: {view}-{key}'
                 encoded = np.where(adjusted <= .0031308, 12.92*adjusted, 1.055*adjusted**(1/2.4)-.055)
                 filename = f'{view}-{key:02d}-trial.png'
                 subprocess.run(['magick', '-size', f'{current.shape[1]}x{current.shape[0]}', '-depth', '16', '-endian', 'LSB', 'rgb:-', '-set', 'colorspace', 'sRGB', str(out/filename)],
                                input=np.round(encoded*65535).astype('<u2').tobytes(), check=True)
                 if interiors and clipping > .02:
-                    holds.append('More than2% newly clipped pixels; highlight review required')
+                    holds.append(CLIPPING_REASON)
                 tint_delta = (math.log(src_mean[1]/math.sqrt(src_mean[0]*src_mean[2]))-math.log(orig_mean[1]/math.sqrt(orig_mean[0]*orig_mean[2]))) if min(*src_mean, *orig_mean) > 0 else None
                 report['photos'][f'{view}-{key:02d}'] = dict(target_area=target_area, original_patches=original_patches, current_patches=current_patches, achieved_patches=achieved_patches,
                     original_rgb=orig_mean.tolist(), current_rgb=src_mean.tolist(), target_log_rb=target,
@@ -393,7 +387,7 @@ def run(look='C', kitchen=False, interiors=False):
             subprocess.run([*sheet, '-append', str(out/sheet_name)], check=True)
             report['outputs'][sheet_name] = digest(out/sheet_name)
         filename = f'{group}.html'
-        (out/filename).write_text('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Private warmth trial</title>'
+        write_text_atomic(out/filename, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Private warmth trial</title>'
             '<style>body{font:16px system-ui;margin:24px;background:#fafafa;color:#222}table{width:100%;table-layout:fixed}img{display:block;width:100%;height:auto}th{text-align:left;padding:8px}p{max-width:1000px;line-height:1.5}</style>'
             f'<h1>{group.replace("-", " ").title()} · {look}-guided warmth trial</h1>'+(
             '<p>B is warmer than C. Columns: original / saved C / new B. B adds the model B-minus-C warmth difference to existing photo-led targets; no new physical simulation or independent tint correction. C copies remain unchanged.</p>' if compare_saved_c else '')+(
@@ -408,10 +402,11 @@ def run(look='C', kitchen=False, interiors=False):
         accepted = [('Loft21/22/57/59', 'B-reviewed/loft.html'),
                     ('Great room02/12/13/14', 'B-reviewed/great-room.html'),
                     ('Kitchen05/35/47/48', 'kitchen-B-reviewed/kitchen.html')]
-        for folder in ('B-reviewed', 'kitchen-B-reviewed'):
+        # B-reviewed was already verified above under new_rooms; verify kitchen-B-reviewed here.
+        for folder in ('kitchen-B-reviewed',):
             recipe_path = OUT/folder/'recipe.json'
             inputs[str(recipe_path.relative_to(ROOT))] = digest(recipe_path)
-            for name, expected in json.loads(recipe_path.read_text())['outputs'].items():
+            for name, expected in json.loads(recipe_path.read_text(encoding='utf-8'))['outputs'].items():
                 path = OUT/folder/name
                 assert digest(path) == expected, f'Accepted output changed: {path}'
                 inputs[str(path.relative_to(ROOT))] = expected
@@ -426,7 +421,7 @@ def run(look='C', kitchen=False, interiors=False):
                 inputs[str(path.relative_to(ROOT))] = digest(path)
                 held.append(f'<img src="/{path.relative_to(ROOT)}" alt="Photo {view}, phase {key}, unchanged current source">')
         held.append('</html>')
-        (out/'basement-held.html').write_text(''.join(held))
+        write_text_atomic(out/'basement-held.html', ''.join(held))
         index = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>Interior and porch B review</title>',
                  '<style>body{font:18px system-ui;max-width:1000px;margin:32px;line-height:1.6}li{margin:8px 0}</style>',
                  '<h1>Interior and porch B review · all room groups</h1>',
@@ -445,14 +440,14 @@ def run(look='C', kitchen=False, interiors=False):
             inputs[str(path.relative_to(ROOT))] = digest(path)
             index.append(f'<li><a href="/assets/listing/{view}.webp">Original {view}</a></li>')
         index += ['</ul><p>Screened porch included; open decks remain outside this batch. Factual plan31 unchanged. <a href="recipe.json">Numerical recipe</a></p></html>']
-        (out/'index.html').write_text(''.join(index))
+        write_text_atomic(out/'index.html', ''.join(index))
         for name in ('index.html', 'basement-held.html'):
             report['outputs'][name] = digest(out/name)
         report.update(held=HELD_INTERIORS, original_only=ORIGINAL_INTERIORS)
     assert len(report['photos']) == 3*sum(map(len, groups.values()))
     for path, expected in inputs.items():
         assert digest(ROOT/path) == expected, f'Input changed: {path}'
-    (out/'recipe.json').write_text(json.dumps(report, indent=2)+'\n')
+    write_json_atomic(out/'recipe.json', report)
     print(f'PASS {len(report["photos"])} private comparisons; {sum(p["status"]=="HOLD" for p in report["photos"].values())} held; source hashes unchanged')
 
 

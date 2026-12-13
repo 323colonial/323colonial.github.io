@@ -3,12 +3,14 @@
 
 blender -b --python-exit-code 1 -P scripts/seasons/night_looks.py
 """
-import hashlib
 import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+from _common import digest, write_json_atomic, write_text_atomic
 from lighting_reference import ROOT, OUT as INPUT, cct_rgb
 
 OUT = INPUT / 'night-looks'
@@ -33,28 +35,34 @@ def matrix_product(a, b):
                        for j in range(3)) for i in range(3))
 
 
+RGB_CONES = matrix_product(BRADFORD, RGB_XYZ)
+CONES_RGB = matrix_product(XYZ_RGB, BRADFORD_INVERSE)
+
+
+def white_gains(source, target):
+    a, b = transform(RGB_CONES, source), transform(RGB_CONES, target)
+    return tuple(y/x for x, y in zip(a, b))
+
+
+def matrix_from_gains(gains):
+    scaled = tuple(tuple(gains[i]*v for v in row) for i, row in enumerate(RGB_CONES))
+    return matrix_product(CONES_RGB, scaled)
+
+
 def adaptation(target):
     """Shared chromatic presentation shift; not a source-CCT or camera-WB change."""
     if target == 2700:
         return ((1, 0, 0), (0, 1, 0), (0, 0, 1))
-    rgb_cones = matrix_product(BRADFORD, RGB_XYZ)
-    source_white = transform(rgb_cones, cct_rgb(2700))
-    target_white = transform(rgb_cones, cct_rgb(target))
-    gains = tuple(t/s for t, s in zip(target_white, source_white))
-    scaled = tuple(tuple(gains[i]*v for v in row) for i, row in enumerate(rgb_cones))
-    return matrix_product(matrix_product(XYZ_RGB, BRADFORD_INVERSE), scaled)
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return matrix_from_gains(white_gains(cct_rgb(2700), cct_rgb(target)))
 
 
 def run():
     import bpy
     import numpy as np
+    from blender_io import configure_agx, load_exr, save_float_image
 
     source_record = INPUT / 'results.json'
-    physical = json.loads(source_record.read_text())
+    physical = json.loads(source_record.read_text(encoding='utf-8'))
     for path, expected in physical['source_hashes'].items():
         assert digest(ROOT/path) == expected, f'Physical model changed; rerun reference first: {path}'
     inputs = [INPUT/f'{v}-{part}.exr' for v in VIEWS
@@ -63,14 +71,8 @@ def run():
     before = {str(p.relative_to(ROOT)): digest(p) for p in inputs}
     OUT.mkdir(parents=True, exist_ok=True)
     sc = bpy.context.scene
-    sc.view_settings.view_transform = 'AgX'
-    sc.view_settings.look = physical['view_transform']
-    sc.view_settings.exposure = physical['exposure']
-    sc.view_settings.gamma = 1
-    sc.view_settings.use_white_balance = False
-    sc.render.image_settings.file_format = 'PNG'
-    sc.render.image_settings.color_mode = 'RGBA'
-    sc.render.image_settings.color_depth = '16'
+    configure_agx(sc, physical['view_transform'], physical['exposure'],
+                  file_format='PNG', color_mode='RGBA', color_depth='16')
     matrices = {k: adaptation(k) for k, label in OPTIONS}
     record = dict(source='2700K physical lamps plus existing winter daylight; no relighting',
                   operation='shared linear-RGB Bradford chromatic adaptation before fixed AgX',
@@ -79,33 +81,21 @@ def run():
                   blender=bpy.app.version_string, exposure=sc.view_settings.exposure,
                   look=sc.view_settings.look, previews={})
 
-    def load(path):
-        im = bpy.data.images.load(str(path), check_existing=False)
-        w, h = im.size
-        data = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
-        bpy.data.images.remove(im)
-        assert np.isfinite(data).all(), path
-        return data
-
     for view in VIEWS:
-        lamps, sky = [load(INPUT/f'{view}-{part}.exr') for part in ('lamps-2700', '06-daylight')]
+        lamps, sky = [load_exr(INPUT/f'{view}-{part}.exr') for part in ('lamps-2700', '06-daylight')]
         assert lamps.shape == sky.shape
         baseline = lamps + sky
         baseline[:, :, 3] = 1
-        h, w, _ = baseline.shape
         for target, label in OPTIONS:
             pixels = baseline.copy()
             pixels[:, :, :3] = baseline[:, :, :3] @ np.array(matrices[target], dtype=np.float32).T
             assert np.isfinite(pixels).all()
             name = f'{view}-{target}.png'
-            image = bpy.data.images.new(name, w, h, alpha=True, float_buffer=True)
-            image.pixels.foreach_set(pixels.ravel())
-            image.save_render(str(OUT/name), scene=sc)
-            bpy.data.images.remove(image)
+            save_float_image(sc, name, OUT/name, pixels, file_format='PNG')
             record['previews'][name] = dict(label=label, sha256=digest(OUT/name),
                 negative_channel_fraction=float((pixels[:, :, :3] < 0).mean()))
             if target == 2700:
-                assert np.array_equal(load(OUT/name), load(INPUT/f'{view}-06-physical.png')), 'baseline display drift'
+                assert np.array_equal(load_exr(OUT/name), load_exr(INPUT/f'{view}-06-physical.png')), 'baseline display drift'
     for path, expected in before.items():
         assert digest(ROOT/path) == expected, f'Input changed: {path}'
 
@@ -113,7 +103,7 @@ def run():
     rows = ''.join('<tr><th scope="row">'+view+'</th>'+''.join(
         f'<td><a href="{view}-{k}.png"><img src="{view}-{k}.png" alt="View {view}: {label}"></a></td>'
         for k, label in OPTIONS)+'</tr>' for view in VIEWS)
-    (OUT/'review.html').write_text('''<!doctype html><html lang="en"><meta charset="utf-8">
+    write_text_atomic(OUT/'review.html', '''<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>Night warmth options</title>
 <style>body{font:16px system-ui;margin:24px;background:#fafafa;color:#222}p{max-width:1100px;line-height:1.5}
 table{width:100%;table-layout:fixed;border-collapse:collapse}th{padding:8px}th:first-child{width:32px}
@@ -123,7 +113,7 @@ td{padding:2px}img{display:block;width:100%;height:auto}small{font-weight:normal
 <p><strong>B is the suggested starting point</strong> for your 3250K-like impression. Labels describe reference-white shifts, not measured room temperature or camera-WB settings. Wood bounce remains; these are not fully neutralized whites. Compare on the same screen. Click any image for full size.</p>
 <table><thead><tr><th>View</th>'''+headings+'</tr></thead><tbody>'+rows+'''</tbody></table>
 <p>Next: choose A, B, C, baseline, or an in-between strength. Then test all 18 timeline positions, anchor coolest phase near daylight neutrality and keep transitions smooth. Photo 57's separate pink-tint correction remains pending.</p></html>''')
-    (OUT/'recipe.json').write_text(json.dumps(record, indent=2)+'\n')
+    write_json_atomic(OUT/'recipe.json', record)
     print('PASS 16 previews; baseline pixels exact; all source inputs unchanged', flush=True)
 
 
