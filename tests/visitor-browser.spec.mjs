@@ -1,5 +1,6 @@
 import { test, expect } from 'playwright/test';
 import { readFileSync } from 'node:fs';
+import { blockExternalRequests } from './helpers/playwright.mjs';
 
 const seasonalPhotos = Object.keys(JSON.parse(readFileSync('assets/seasons-next/frames.json', 'utf8')).photos).map(Number);
 
@@ -30,7 +31,7 @@ async function tick(page) {
 }
 
 test.beforeEach(async ({page, context, baseURL}) => {
-  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  await blockExternalRequests(context, baseURL);
   await page.setViewportSize({width:1180,height:820});
   await page.clock.install();
 });
@@ -142,12 +143,26 @@ test('expanded pools reach every outdoor view, hot tub in main, and originals wi
   for (let step = 0; step < 99; step++) {
     const current = await tick(page);
     expect(new Set(current).size).toBe(3);
-    for (const [pane, id] of current.entries()) {
-      seen[pane].add(id);
-      const figure = page.locator(panes).nth(pane);
-      await expect(figure.locator('.caption-text')).toHaveText(await page.locator(`#photo-${id} .caption-text`).textContent());
-      expect(await figure.locator('.visitor-image > img').evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true);
-      if (!seasonalPhotos.includes(id)) await expect(figure.locator('.season-stack')).toHaveCount(0);
+    const snapshot = await page.evaluate(seasonalList => {
+      const seasonalSet = new Set(seasonalList);
+      return [...document.querySelectorAll('.visitor-panes > figure')].map(figure => {
+        const id = Number(figure.dataset.position);
+        const img = figure.querySelector('.visitor-image > img');
+        return {
+          id,
+          caption: figure.querySelector('.caption-text')?.textContent,
+          expectedCaption: document.querySelector(`#photo-${id} .caption-text`)?.textContent,
+          loaded: Boolean(img && img.complete && img.naturalWidth > 0),
+          stacks: figure.querySelectorAll('.season-stack').length,
+          seasonal: seasonalSet.has(id),
+        };
+      });
+    }, seasonalPhotos);
+    for (const [pane, info] of snapshot.entries()) {
+      seen[pane].add(info.id);
+      expect(info.caption).toBe(info.expectedCaption);
+      expect(info.loaded).toBe(true);
+      if (!info.seasonal) expect(info.stacks).toBe(0);
     }
   }
   expect([...seen[0]].sort((a,b) => a-b)).toEqual([1,3,6,9,11,26,28,39,41,64]);
@@ -306,7 +321,7 @@ test('initial load failure and rotation timeout preserve valid originals', async
   expect(await ids(page)).toEqual(before);
 });
 
-test('reduced motion and save-data are static; no-JS and singlehero retain original links', async ({page,context}) => {
+test('reduced motion and save-data are static; no-JS and singlehero retain original links', async ({page,context,baseURL}) => {
   await page.emulateMedia({reducedMotion:'reduce'});
   await ready(page);
   const original = await ids(page);
@@ -320,12 +335,15 @@ test('reduced motion and save-data are static; no-JS and singlehero retain origi
   await expect(page.locator('#seasonal-hero .season-stack')).toBeVisible();
   await expect(page.locator('.visitor-panes')).toHaveCount(0);
   await expect(page.locator('#seasonal-hero')).toHaveAttribute('data-photo','1');
-  const nojs = await context.browser().newContext({javaScriptEnabled:false});
-  const fallback = await nojs.newPage();
-  await fallback.goto('http://127.0.0.1:18765/');
-  await expect(fallback.locator('#seasonal-hero')).toHaveAttribute('href','gallery.html#photo-1');
-  await expect(fallback.locator('.visitor-panes')).toHaveCount(0);
-  await nojs.close();
+  const nojs = await context.browser().newContext({javaScriptEnabled:false, baseURL});
+  try {
+    const fallback = await nojs.newPage();
+    await fallback.goto('/');
+    await expect(fallback.locator('#seasonal-hero')).toHaveAttribute('href','gallery.html#photo-1');
+    await expect(fallback.locator('.visitor-panes')).toHaveCount(0);
+  } finally {
+    await nojs.close();
+  }
   await page.addInitScript(() => Object.defineProperty(navigator, 'connection', {value:{saveData:true}}));
   await ready(page);
   await page.clock.runFor(25000);

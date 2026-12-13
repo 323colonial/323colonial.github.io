@@ -1,13 +1,13 @@
 """Offline lighting-reference math; no Blender or generation calls."""
-import importlib.util
 import math
 from pathlib import Path
+import sys
 import unittest
 
-SPEC = importlib.util.spec_from_file_location(
-    'lighting_reference', Path(__file__).resolve().parents[1] / 'scripts/seasons/lighting_reference.py')
-ref = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(ref)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers.python_loader import load_script
+
+ref = load_script('scripts/seasons/lighting_reference.py', 'lighting_reference')
 
 
 class LightingReferenceTests(unittest.TestCase):

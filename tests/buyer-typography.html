@@ -6,17 +6,15 @@
 <pre id="results" style="white-space:pre-wrap">Running…</pre>
 <iframe title="Buyer page under test" style="border:0"></iframe>
 <script type="module">
+import { createRunner, loadFrame, settle } from './helpers/fixture.mjs';
 const frame = document.querySelector('iframe');
-const results = [];
-const check = (ok, name) => results.push(`${ok ? 'PASS' : 'FAIL'}: ${name}`);
-const settle = win => new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+const { check, finish } = createRunner('buyer typography');
 try {
   for (const route of ['index', 'gallery']) {
     for (const [width, height] of [[320, 480], [390, 844], [844, 390], [1440, 1000]]) {
       frame.style.width = `${width}px`;
       frame.style.height = `${height}px`;
-      await new Promise(resolve => { frame.onload = resolve; frame.src = `../${route}.html?typography=${width}`; });
-      const doc = frame.contentDocument, win = frame.contentWindow;
+      const [doc, win] = await loadFrame(frame, `../${route}.html?typography=${width}`);
       await settle(win);
       const label = `${route} ${width}×${height}`;
       const size = element => parseFloat(win.getComputedStyle(element).fontSize);
@@ -63,6 +61,5 @@ try {
     }
   }
 } catch (error) { check(false, error.message); }
-document.querySelector('#results').textContent = results.join('\n');
-document.title = results.some(row => row.startsWith('FAIL')) ? 'FAIL: buyer typography' : 'PASS: buyer typography';
+finish();
 </script>

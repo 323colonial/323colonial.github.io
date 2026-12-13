@@ -1,5 +1,4 @@
 """Approved photographic targets, not raw-camera Kelvin, on the shared clock."""
-import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -7,16 +6,17 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[1]/'scripts/seasons/export_wb.py'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers.python_loader import ROOT, load_script
+
+SCRIPT = ROOT / 'scripts/seasons/export_wb.py'
 KNOTS = [0, 1, 2, 3, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10, 11, 12]
 
 
 class ExportWarmthTests(unittest.TestCase):
     def setUp(self):
         self.assertTrue(SCRIPT.exists(), 'approved warmth exporter missing')
-        spec = importlib.util.spec_from_file_location('export_wb', SCRIPT)
-        self.export = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.export)
+        self.export = load_script('scripts/seasons/export_wb.py', 'export_wb')
 
     def test_targets_hit_anchors_and_wrap(self):
         values = [0., .2, .8, .1]

@@ -14,6 +14,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / 'scripts/walkthrough'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers.python_loader import load_script
 
 
 def definitions(name, names, **context):
@@ -21,6 +23,14 @@ def definitions(name, names, **context):
     tree.body = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
     exec(compile(tree, str(TOOLS / name), 'exec'), context)
     return context
+
+
+def has_clean_build():
+    return 'def parse_args' in (TOOLS / 'build.py').read_text(encoding='utf-8')
+
+
+def has_clean_serve():
+    return 'def make_handler' in (TOOLS / 'serve.py').read_text(encoding='utf-8')
 
 
 class PipelineTests(unittest.TestCase):
@@ -50,15 +60,24 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             sky = Path(work) / 'sky.hdr'
             sky.write_bytes(b'sky')
-            ctx = definitions('build.py', ['layout_signature'], json=json, os=os,
-                              HERE=str(TOOLS), TEX=work, HDRI=str(sky), SIZE=64,
-                              SAMPLES=16, SUN_ROT=1, LM_RANGE=4, house=NS(MATS={'paint': {'color': [1, 1, 1]}}))
             surface = NS(page='in0', ox=4, oy=4, pw=20, ph=20, mat='paint',
                          verts=[(0, 0, 0), (1, 0, 0), (0, 0, 1)], tris=[(0, 1, 2)],
                          uv0=[(0, 0), (1, 0), (0, 1)], nrm=[(0, 1, 0)] * 3,
                          lm=[(0, 0), (1, 0), (0, 1)], dens=1)
             model = NS(surfs=[surface], lights=[(0, 0, 7, 1)], downlights={})
-            signature = ctx['layout_signature']
+            if has_clean_build():
+                build = load_script('scripts/walkthrough/build.py', 'walkthrough_build')
+                sun_rot = [1]
+                signature = lambda m: build.layout_signature(
+                    m, size=64, samples=16, sun_rot=sun_rot[0], lm_range=4,
+                    mats={'paint': {'color': [1, 1, 1]}}, here=str(TOOLS), hdri=str(sky), tex=work)
+                set_sun_rot = lambda val: sun_rot.__setitem__(0, val)
+            else:
+                ctx = definitions('build.py', ['layout_signature'], json=json, os=os,
+                                  HERE=str(TOOLS), TEX=work, HDRI=str(sky), SIZE=64,
+                                  SAMPLES=16, SUN_ROT=1, LM_RANGE=4, house=NS(MATS={'paint': {'color': [1, 1, 1]}}))
+                signature = ctx['layout_signature']
+                set_sun_rot = lambda val: ctx.__setitem__('SUN_ROT', val)
             base = signature(model)
             moved = copy.deepcopy(model)
             moved.surfs[0].verts = [(x + 8, y, z) for x, y, z in surface.verts]
@@ -69,9 +88,9 @@ class PipelineTests(unittest.TestCase):
             moved = copy.deepcopy(model)
             moved.downlights[0] = .25
             self.assertNotEqual(base, signature(moved), 'light direction/size must invalidate bake')
-            ctx['SUN_ROT'] = 2
+            set_sun_rot(2)
             self.assertNotEqual(base, signature(model), 'sky rotation must invalidate bake')
-            ctx['SUN_ROT'] = 1
+            set_sun_rot(1)
             sky.write_bytes(b'changed sky')
             self.assertNotEqual(base, signature(model), 'sky bytes must invalidate bake')
 
@@ -84,14 +103,22 @@ class PipelineTests(unittest.TestCase):
             (out / 'photo_in0.png').write_bytes(b'stale photo')
             fake_bpy = NS(ops=NS(object=NS(select_all=lambda **kw: None),
                                   export_scene=NS(gltf=lambda **kw: None)))
-            ctx = definitions('build.py', ['export'], bpy=fake_bpy, os=os, json=json, time=time,
-                              WORK=work, FT=.3048, SUN_ROT=1, PHOTO_PAGES=[],
-                              house=NS(MATS={}, ground=lambda x, y: 0, GROUND_N=0),
-                              layout_signature=lambda b: 'current', check_shell=lambda b: {}, log=lambda *a: None)
+            fake_house = NS(MATS={}, ground=lambda x, y: 0, GROUND_N=0)
+            if has_clean_build():
+                build = load_script('scripts/walkthrough/build.py', 'walkthrough_build')
+                run_export = lambda B: build.export(
+                    None, B, [], {'in0': None}, work=work, sun_rot=1, photo_pages=[],
+                    signature='current', house_mod=fake_house, bpy_mod=fake_bpy, check_fn=lambda b: {})
+            else:
+                ctx = definitions('build.py', ['export'], bpy=fake_bpy, os=os, json=json, time=time,
+                                  WORK=work, FT=.3048, SUN_ROT=1, PHOTO_PAGES=[],
+                                  house=fake_house, layout_signature=lambda b: 'current',
+                                  check_shell=lambda b: {}, log=lambda *a: None)
+                run_export = lambda B: ctx['export'](None, B, [], {'in0': None})
             B = NS(solids=[], floors=[], doors=[])
             for stamp, expected in [('old', False), ('current', True)]:
                 (out / 'lightmaps.json').write_text(json.dumps({'signature': stamp}))
-                ctx['export'](None, B, [], {'in0': None})
+                run_export(B)
                 scene = json.loads((out / 'scene.json').read_text())
                 self.assertEqual(scene['baked'], expected)
                 self.assertEqual(scene['photoPages'], [], 'stale projection must not be rediscovered')
@@ -166,8 +193,12 @@ class PipelineTests(unittest.TestCase):
         import http.server
         import threading
         import base64
-        handler = definitions('serve.py', ['Handler'], http=http, os=os, threading=threading,
-                              json=json, base64=base64)['Handler']
+        clean_serve = has_clean_serve()
+        if clean_serve:
+            handler = load_script('scripts/walkthrough/serve.py', 'walkthrough_serve').Handler
+        else:
+            handler = definitions('serve.py', ['Handler'], http=http, os=os, threading=threading,
+                                  json=json, base64=base64)['Handler']
         for headers, body, status in [
             ({'Origin': 'https://untrusted.invalid'}, b'{}', 403),
             ({'Host': 'untrusted.invalid'}, b'{}', 403),
@@ -190,22 +221,37 @@ class PipelineTests(unittest.TestCase):
                 req.send_response = lambda code: codes.append(code)
                 req.send_header = lambda *a: None
                 req.end_headers = lambda: None
-                cwd = os.getcwd()
-                try:
-                    os.chdir(tmp)
+                notes_dir = Path(tmp) / '.walkthrough-notes'
+                if clean_serve:
+                    req.notes_dir = str(notes_dir)
                     if status == 200:
-                        Path('.walkthrough-notes').mkdir()
-                        Path('.walkthrough-notes/003.jpg').write_bytes(b'previous')
+                        notes_dir.mkdir()
+                        (notes_dir / '003.jpg').write_bytes(b'previous')
                     req.do_POST()
                     self.assertEqual(codes, [status])
                     if status == 200:
                         self.assertEqual(json.loads(req.wfile.getvalue()), {'n': 4})
-                        self.assertEqual(Path('.walkthrough-notes/003.jpg').read_bytes(), b'previous')
-                        self.assertEqual(Path('.walkthrough-notes/004.jpg').read_bytes(), b'\xff\xd8\xfftest')
+                        self.assertEqual((notes_dir / '003.jpg').read_bytes(), b'previous')
+                        self.assertEqual((notes_dir / '004.jpg').read_bytes(), b'\xff\xd8\xfftest')
                     else:
                         self.assertEqual(list(Path(tmp).iterdir()), [])
-                finally:
-                    os.chdir(cwd)
+                else:
+                    cwd = os.getcwd()
+                    try:
+                        os.chdir(tmp)
+                        if status == 200:
+                            notes_dir.mkdir()
+                            (notes_dir / '003.jpg').write_bytes(b'previous')
+                        req.do_POST()
+                        self.assertEqual(codes, [status])
+                        if status == 200:
+                            self.assertEqual(json.loads(req.wfile.getvalue()), {'n': 4})
+                            self.assertEqual((notes_dir / '003.jpg').read_bytes(), b'previous')
+                            self.assertEqual((notes_dir / '004.jpg').read_bytes(), b'\xff\xd8\xfftest')
+                        else:
+                            self.assertEqual(list(Path(tmp).iterdir()), [])
+                    finally:
+                        os.chdir(cwd)
 
 
 if __name__ == '__main__':

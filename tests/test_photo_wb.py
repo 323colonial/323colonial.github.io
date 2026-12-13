@@ -1,18 +1,20 @@
 """Private photographic warm/cool axis, not camera-CCT inference."""
-import importlib.util
 import math
 from pathlib import Path
+import sys
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1]/'scripts/seasons/photo_wb.py'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers.python_loader import ROOT, load_script
+
+SCRIPT = ROOT / 'scripts/seasons/photo_wb.py'
 
 
 class PhotoWarmthTests(unittest.TestCase):
-    def setUp(self):
-        self.assertTrue(SCRIPT.exists(), 'photo warmth helper missing')
-        spec = importlib.util.spec_from_file_location('photo_wb', SCRIPT)
-        self.wb = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.wb)
+    @classmethod
+    def setUpClass(cls):
+        assert SCRIPT.exists(), 'photo warmth helper missing'
+        cls.wb = load_script('scripts/seasons/photo_wb.py', 'photo_wb')
 
     def test_target_preserves_tint_axis_and_patch_luminance(self):
         source = (.65, .45, .30)

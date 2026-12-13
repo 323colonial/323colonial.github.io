@@ -29,18 +29,30 @@ assert set(scene['pages']) == set(manifest['gains'])
 
 # Rebuild the real input geometry, but neither bake nor write into the work directory.
 builder = Path(__file__).resolve().parents[1] / 'scripts/walkthrough/build.py'
-sys.argv = [str(builder), '--', '--work', str(work), '--size', str(args.size),
-            '--samples', str(args.samples), '--sunrot', str(args.sunrot)]
-ns = runpy.run_path(str(builder))
+builder_argv = ['--work', str(work), '--size', str(args.size),
+                '--samples', str(args.samples), '--sunrot', str(args.sunrot)]
+if 'def main' in builder.read_text(encoding='utf-8'):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from helpers.python_loader import load_script
+    build_mod = load_script('scripts/walkthrough/build.py', 'walkthrough_build')
+    ns = build_mod.main(builder_argv)
+    FT = build_mod.FT
+    signature = build_mod.layout_signature
+    export_fn = build_mod.export
+else:
+    sys.argv = [str(builder), '--', *builder_argv]
+    ns = runpy.run_path(str(builder))
+    FT = ns['FT']
+    signature = ns['layout_signature']
+    export_fn = ns['export']
 B = ns['B']
 from mathutils import Vector
 assert B.downlights, 'missing recessed lights'
 for i, radius in B.downlights.items():
     light = bpy.data.objects['L%d' % i]
     assert light.data.type == 'AREA' and light.data.shape == 'DISK'
-    assert abs(light.data.size - 2 * radius * ns['FT']) < 1e-6
+    assert abs(light.data.size - 2 * radius * FT) < 1e-6
     assert (light.rotation_euler.to_matrix() @ Vector((0, 0, -1))).z < -.999
-signature = ns['layout_signature']
 base = signature(B)
 assert base == manifest['signature'] == (work / 'lm_sig.txt').read_text(), 'stale bake inputs'
 
@@ -72,8 +84,7 @@ for page in scene['pages']:
 
 # Exercise the real exporter against changed geometry and lights. Copies/links and all
 # generated GLBs live in a temporary directory; original bake and shipped assets stay intact.
-export = ns['export']
-globals_ = export.__globals__
+globals_ = export_fn.__globals__
 original_work = globals_['WORK']
 with tempfile.TemporaryDirectory(prefix='colonial-lighting-check-') as tmp:
     out = Path(tmp) / 'out'
@@ -81,24 +92,26 @@ with tempfile.TemporaryDirectory(prefix='colonial-lighting-check-') as tmp:
     for name in ['lightmaps.json', *['lm_' + p + '.png' for p in scene['pages']]]:
         (out / name).symlink_to(work / 'out' / name)
     globals_['WORK'] = tmp
-    def exported_baked():
-        export(ns['sc'], B, ns['objs'], ns['page_imgs'])
-        return json.loads((out / 'scene.json').read_text())['baked']
-    vertex = B.surfs[0].verts[0]
-    old_x = vertex.x
     try:
-        vertex.x += 0.25
-        assert signature(B) != base and exported_baked() is False, 'geometry change kept stale lighting'
+        def exported_baked():
+            export_fn(ns['sc'], B, ns['objs'], ns['page_imgs'])
+            return json.loads((out / 'scene.json').read_text())['baked']
+        vertex = B.surfs[0].verts[0]
+        old_x = vertex.x
+        try:
+            vertex.x += 0.25
+            assert signature(B) != base and exported_baked() is False, 'geometry change kept stale lighting'
+        finally:
+            vertex.x = old_x
+        light = B.lights[0]
+        try:
+            B.lights[0] = (*light[:3], light[3] * 1.1)
+            assert signature(B) != base and exported_baked() is False, 'light change kept stale lighting'
+        finally:
+            B.lights[0] = light
+        assert signature(B) == base and exported_baked() is True, 'matching bake was not restored'
     finally:
-        vertex.x = old_x
-    light = B.lights[0]
-    try:
-        B.lights[0] = (*light[:3], light[3] * 1.1)
-        assert signature(B) != base and exported_baked() is False, 'light change kept stale lighting'
-    finally:
-        B.lights[0] = light
-    assert signature(B) == base and exported_baked() is True, 'matching bake was not restored'
-    globals_['WORK'] = original_work
+        globals_['WORK'] = original_work
 
 print(json.dumps({'status': 'PASS', 'signature': base, 'pages': stats}, indent=2))
 print('PASS: real bake finite/nonempty; matching encoded maps accepted; geometry/light changes rejected')

@@ -5,12 +5,11 @@
 <pre id="results">Running…</pre>
 <iframe title="Listing under test" style="width:1440px;height:1000px;border:0"></iframe>
 <script type="module">
+import { createRunner, loadFrame, settle as waitFrames, storyGeometry } from './helpers/fixture.mjs';
 const frame = document.querySelector('iframe');
-await new Promise(resolve => { frame.onload = resolve; frame.src = '../index.html?variant=singlehero'; });
-const doc = frame.contentDocument, win = frame.contentWindow;
-const results = [];
-const check = (ok, name) => results.push(`${ok ? 'PASS' : 'FAIL'}: ${name}`);
-const settle = () => new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+const [doc, win] = await loadFrame(frame, '../index.html?variant=singlehero');
+const { check, finish } = createRunner('narrative scroll');
+const settle = () => waitFrames(win);
 try {
   const story = doc.querySelector('.story');
   const stage = story.querySelector('.story-stage');
@@ -19,8 +18,7 @@ try {
   await settle();
   const header = doc.querySelector('.masthead');
   const facts = doc.querySelector('.listing-summary');
-  const top = parseFloat(win.getComputedStyle(stage).top);
-  const start = story.offsetTop + parseFloat(win.getComputedStyle(story).paddingTop) - top;
+  const { start } = storyGeometry(win, story);
   win.scrollTo(0, start + 2);
   await settle();
   check(Math.abs(header.getBoundingClientRect().top) < 1, 'address remains fixed');
@@ -116,14 +114,9 @@ try {
       const label = `${width}px ${section.getAttribute('aria-label')}`;
       check(section.classList.contains('is-scrolling'), `${label}: sequence enabled`);
       const photos = [...section.querySelectorAll('.story-photos figure')];
-      const sticky = section.querySelector(width > 800 ? '.story-stage' : '.story-photos');
-      const inset = parseFloat(win.getComputedStyle(sticky).top);
       const padding = parseFloat(win.getComputedStyle(section).paddingTop);
-      const borderHeight = parseFloat(win.getComputedStyle(section, '::before').height) || 0;
-      const offset = padding + borderHeight + (width > 800 ? 0 : section.querySelector('.story-copy').getBoundingClientRect().height + 28);
-      const slot = section.parentElement;
-      const beginning = () => slot.getBoundingClientRect().bottom + win.scrollY - section.getBoundingClientRect().height + offset - inset;
-      const step = Math.max(240, height * .5);
+      const { sticky, inset, offset, step } = storyGeometry(win, section);
+      const beginning = () => storyGeometry(win, section).start;
       const seek = async position => {
         win.scrollTo(0, beginning() + step * position);
         await settle();
@@ -297,6 +290,5 @@ try {
   await settle();
   check(doc.querySelectorAll('.is-scrolling').length === 7, 'resize back restores all sequences');
 } catch (error) { check(false, error.message); }
-document.querySelector('#results').textContent = results.join('\n');
-document.title = results.some(row => row.startsWith('FAIL')) ? 'FAIL: narrative scroll' : 'PASS: narrative scroll';
+finish();
 </script>

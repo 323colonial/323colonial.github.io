@@ -32,7 +32,8 @@ test('walkthrough page loads only local code and offers a way back', () => {
   assert.ok(!/https?:\/\//.test(page.replace(/<meta[^>]*>/g, '')), 'no remote resources');
   assert.match(page, /"three": "\.\.\/vendor\/three-0\.186\.1\/three\.module\.js"/);
   for (const f of ['three.module.js', 'three.core.js', 'addons/loaders/GLTFLoader.js', 'addons/loaders/DRACOLoader.js',
-    'addons/utils/BufferGeometryUtils.js', 'addons/utils/SkeletonUtils.js', 'draco/draco_decoder.wasm', 'draco/draco_wasm_wrapper.js', 'LICENSE']) {
+    'addons/objects/Reflector.js', 'addons/utils/BufferGeometryUtils.js', 'addons/utils/SkeletonUtils.js',
+    'draco/draco_decoder.wasm', 'draco/draco_wasm_wrapper.js', 'LICENSE']) {
     assert.ok(existsSync('vendor/three-0.186.1/' + f), f);
   }
   assert.match(page, /href="\.\.\/"/);

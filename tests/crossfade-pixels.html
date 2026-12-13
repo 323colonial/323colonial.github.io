@@ -6,6 +6,7 @@
 <div id="references" style="position:absolute;top:20px;left:0;display:flex" aria-hidden="true"></div>
 <iframe title="Crossfade homepage"></iframe>
 <script type="module">
+import { settle as waitFrames, storyGeometry } from './helpers/fixture.mjs';
 // Capture the viewport PNG after paint(), save its returned JSON, then run:
 // python3 tests/check_crossfade_pixels.py SCREENSHOT.png PROBES.json
 // The screenshot, not a canvas recreation of CSS, is the rendering under test.
@@ -34,8 +35,7 @@ await new Promise(resolve => { frame.onload = resolve; frame.srcdoc = '<!doctype
 const win = frame.contentWindow, doc = frame.contentDocument;
 const story = doc.querySelector('.story');
 const photos = [...story.querySelectorAll('.story-photos figure')].slice(0, 2);
-const tick = () => new Promise(resolve => win.requestAnimationFrame(resolve));
-const settle = async () => { await tick(); await tick(); };
+const settle = () => waitFrames(win);
 const mix = (a, b, t) => a.map((value, i) => value * (1 - t) + b[i] * t);
 let previousScroll = null;
 window.crossfade = {
@@ -72,11 +72,7 @@ window.crossfade = {
     win.layoutStories();
     await settle();
     if (!story.classList.contains('is-scrolling')) throw Error('Fixture needs an enhanced story');
-    const stage = story.querySelector(width > 800 ? '.story-stage' : '.story-photos');
-    const start = story.offsetTop + parseFloat(win.getComputedStyle(story).paddingTop)
-      + (width > 800 ? 0 : story.querySelector('.story-copy').getBoundingClientRect().height + 28)
-      - parseFloat(win.getComputedStyle(stage).top);
-    const step = Math.max(240, height * .5);
+    const { start, step } = storyGeometry(win, story);
     win.scrollTo(0, start + step * progress);
     await settle();
     const y = win.scrollY, direction = previousScroll == null ? 'initial' : y < previousScroll ? 'reverse' : 'forward';

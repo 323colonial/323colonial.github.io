@@ -6,6 +6,7 @@
 <pre id="results">Running…</pre>
 <iframe title="Seasonal homepage" style="width:1440px;height:1000px;border:0"></iframe>
 <script type="module">
+import { settle, storyGeometry } from './helpers/fixture.mjs';
 const frame = document.querySelector('iframe');
 // Isolate single-hero seasonal coverage; default triptych integration lives in visitor-browser.
 const page = new DOMParser().parseFromString(await fetch('../index.html').then(r => r.text()), 'text/html');
@@ -15,8 +16,8 @@ const M = await fetch('fixtures/seasons/delivery.json').then(r => r.json());
 const DUR = M.durations[0] * 1000;
 const results = [];
 const check = (ok, label) => { results.push(`${ok ? 'PASS' : 'FAIL'}: ${label}`); document.querySelector('#results').textContent = results.join('\n') + '\nRunning…'; };
-const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-const ticks = async n => { for (let i = 0; i < n; i++) await tick(); };
+const tick = () => settle(window);
+const ticks = n => settle(window, n * 2);
 // Bounded waits, never fixed animation delays.
 async function until(test, limit = 900) {
   for (let n = 0; n < limit; n++) { if (test()) return true; await tick(); }
@@ -113,9 +114,8 @@ function dialAgrees(phase, tolerance = .02) {
 }
 function blendScroll(position = .75) {
   // .75 is half way through the scroll blend between story 1's first two photos (39 and 34).
-  const story = doc.querySelector('.story'), stage = story.querySelector('.story-stage');
-  const start = story.offsetTop + parseFloat(win.getComputedStyle(story).paddingTop) - parseFloat(win.getComputedStyle(stage).top);
-  return start + Math.max(240, win.innerHeight * .5) * position;
+  const { start, step } = storyGeometry(win, doc.querySelector('.story'));
+  return start + step * position;
 }
 const seasonal = () => win.performance.getEntriesByType('resource').filter(r => r.name.includes('/fixtures/seasons/'));
 const frameRequests = () => seasonal().filter(r => r.name.endsWith('.webp')).map(r => r.name);
@@ -499,8 +499,8 @@ try {
     for (let y = 0; y <= end; y += Math.round(win.innerHeight * .45)) stops.push(y);
     // Photo 55 keeps its original all year (no window); held alone it leaves nothing seasonal in view.
     const still = doc.querySelector('.story-photos figure[data-position="55"]'), stillStory = still.closest('.story');
-    const stillStart = stillStory.offsetTop + parseFloat(win.getComputedStyle(stillStory).paddingTop) - parseFloat(win.getComputedStyle(stillStory.querySelector('.story-stage')).top);
-    stops.push(Math.round(stillStart + Math.max(240, win.innerHeight * .5) * ([...stillStory.querySelectorAll('.story-photos figure')].indexOf(still) + .25)), end);
+    const { start: stillStart, step: stillStep } = storyGeometry(win, stillStory);
+    stops.push(Math.round(stillStart + stillStep * ([...stillStory.querySelectorAll('.story-photos figure')].indexOf(still) + .25)), end);
     for (const y of stops) {
       win.scrollTo(0, y);
       await ticks(3);

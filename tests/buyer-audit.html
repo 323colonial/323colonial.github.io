@@ -5,6 +5,7 @@
 <pre id="results">Running…</pre>
 <iframe title="Buyer page under test" style="border:0"></iframe>
 <script type="module">
+import { createRunner, settle } from './helpers/fixture.mjs';
 const frame = document.querySelector('iframe');
 const source = new DOMParser().parseFromString(await fetch('../index.html').then(r => r.text()), 'text/html');
 const base = source.createElement('base');
@@ -12,9 +13,7 @@ base.href = new URL('../', location.href);
 source.head.prepend(base);
 // Distinguish the closed viewer from triptych/catalog copies of the same thumbnail.
 source.querySelector('#viewer-image').setAttribute('src', 'assets/listing/01-small.webp?closed-viewer-audit');
-const results = [];
-const check = (ok, name) => results.push(`${ok ? 'PASS' : 'FAIL'}: ${name}`);
-const settle = win => new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+const { check, finish } = createRunner('buyer audit');
 try {
   for (const [width, height, scripts] of [[1440, 1000, true], [320, 256, true], [844, 390, true], [1440, 500, true], [390, 844, true], [320, 256, false]]) {
     frame.style.width = `${width}px`;
@@ -69,6 +68,5 @@ try {
       `${label}: header home link is reachable`);
   }
 } catch (error) { check(false, error.message); }
-document.querySelector('#results').textContent = results.join('\n');
-document.title = results.some(row => row.startsWith('FAIL')) ? 'FAIL: buyer audit' : 'PASS: buyer audit';
+finish();
 </script>

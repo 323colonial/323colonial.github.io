@@ -46,12 +46,19 @@ class Element:
     def cls(self, name):
         return name in self.attrs.get('class', '').split()
 
+    def ids(self):
+        found = {self.attrs['id']} if 'id' in self.attrs else set()
+        for child in self.children:
+            if isinstance(child, Element):
+                found.update(child.ids())
+        return found
+
 
 class Page(HTMLParser):
-    def __init__(self, filename):
+    def __init__(self, filename, html=None):
         super().__init__(convert_charrefs=True)
         self.root = self.current = Element()
-        self.feed((ROOT / filename).read_text())
+        self.feed((ROOT / filename).read_text(encoding='utf-8') if html is None else html)
 
     def handle_starttag(self, tag, attrs):
         child = Element(tag, attrs, self.current)
@@ -72,6 +79,43 @@ class Page(HTMLParser):
 
 
 class Listing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._html = {name: (ROOT / name).read_text(encoding='utf-8') for name in ('index.html', 'gallery.html')}
+        cls._pages = {name: Page(name, text) for name, text in cls._html.items()}
+        cls._ids = {name: page.root.ids() for name, page in cls._pages.items()}
+        cls._manifest_path = ROOT / 'assets/listing/manifest.json'
+        cls._manifest = json.loads(cls._manifest_path.read_text(encoding='utf-8'))
+        cls._file_info = {}
+
+    @classmethod
+    def html(cls, filename):
+        if filename not in cls._html:
+            cls._html[filename] = (ROOT / filename).read_text(encoding='utf-8')
+        return cls._html[filename]
+
+    @classmethod
+    def page_root(cls, filename):
+        if filename not in cls._pages:
+            cls._pages[filename] = Page(filename, cls.html(filename))
+            cls._ids[filename] = cls._pages[filename].root.ids()
+        return cls._pages[filename].root
+
+    @classmethod
+    def page_ids(cls, filename):
+        cls.page_root(filename)
+        return cls._ids[filename]
+
+    @classmethod
+    def file_info(cls, relpath):
+        key = str(relpath)
+        info = cls._file_info.get(key)
+        if info is None:
+            content = (ROOT / relpath).read_bytes()
+            info = (hashlib.sha256(content).hexdigest(), len(content), content[8:12])
+            cls._file_info[key] = info
+        return info
+
     def test_conversion_scripts_reject_disabled_safety_checks(self):
         for script in ('remove-watermarks.py', 'build-watermark-previews.py'):
             result = subprocess.run([sys.executable, '-O', str(ROOT / 'scripts' / script)],
@@ -80,14 +124,14 @@ class Listing(unittest.TestCase):
             self.assertIn('Optimized Python disables required integrity checks', result.stderr)
 
     def test_authorized_watermark_conversion_covers_active_assets(self):
-        photos = json.loads((ROOT / 'assets/listing/manifest.json').read_text())['photos']
+        photos = self._manifest['photos']
         marked = set(REMAINING) - {5, 6, 7, 20, 25, 30, 31, 73}
         self.assertEqual({p['position'] for p in photos if 'watermark_removal' in p}, marked)
-        report = json.loads((ROOT / 'docs/watermark-conversion.json').read_text())
+        report = json.loads((ROOT / 'docs/watermark-conversion.json').read_text(encoding='utf-8'))
         self.assertEqual(len(report['previews']), 2)
         self.assertEqual({p['path'] for p in report['previews']}, {
             'assets/email/323-colonial-hero.gif', 'assets/email/323-colonial-hero-small.gif'})
-        frames = json.loads((ROOT / 'assets/seasons-next/frames.json').read_text())
+        frames = json.loads((ROOT / 'assets/seasons-next/frames.json').read_text(encoding='utf-8'))
         expected = {f'assets/listing/{n:02}.webp' for n in REMAINING}
         for n, photo in frames['photos'].items():
             for key in photo['keys']:
@@ -99,8 +143,8 @@ class Listing(unittest.TestCase):
         self.assertEqual(sum(r['mask_xyxy'] is not None for r in report['images']), 426)
         self.assertEqual(report['checkpoint_sha256'], '7ba7aa7ac37a4d41fdbbeba3a2af7ead18058552997e3a3cd1a3b2210c9e6b4c')
         for r in report['images']:
-            self.assertEqual(hashlib.sha256((ROOT / r['path']).read_bytes()).hexdigest(), r['output_sha256'])
-            self.assertEqual(hashlib.sha256((ROOT / r['small']['path']).read_bytes()).hexdigest(), r['small']['output_sha256'])
+            self.assertEqual(self.file_info(r['path'])[0], r['output_sha256'])
+            self.assertEqual(self.file_info(r['small']['path'])[0], r['small']['output_sha256'])
             if r['mask_xyxy'] is None:
                 self.assertEqual(r['source_sha256'], r['output_sha256'])
                 self.assertEqual(r['small']['source_sha256'], r['small']['output_sha256'])
@@ -122,12 +166,12 @@ class Listing(unittest.TestCase):
             self.assertEqual(record['report'], 'docs/watermark-conversion.json')
             self.assertEqual(record['previous_derivatives'][0]['sha256'], by_path[p['derivatives'][0]['path']]['source_sha256'])
         for gif in report['previews']:
-            self.assertEqual(hashlib.sha256((ROOT / gif['path']).read_bytes()).hexdigest(), gif['output_sha256'])
+            self.assertEqual(self.file_info(gif['path'])[0], gif['output_sha256'])
             self.assertEqual(gif['frames'], 120)
             self.assertEqual(gif['duration_ms'], 24000)
 
     def test_exact_seven_paragraphs_and_inline_images(self):
-        page = Page('index.html').root
+        page = self.page_root('index.html')
         copy = [p for p in page.all('p') if p.cls('listing-copy')]
         self.assertEqual([p.text() for p in copy], APPROVED['paragraphs'])
         for paragraph in copy:
@@ -138,7 +182,7 @@ class Listing(unittest.TestCase):
         self.assertEqual(hero.attrs['src'], 'assets/listing/01.webp')
 
     def test_narrative_photo_coverage_and_popouts(self):
-        page = Page('index.html').root
+        page = self.page_root('index.html')
         self.assertEqual([h.text() for h in page.all('h1')], ['323 Colonial Dr'])
         self.assertFalse(page.all('h3'))
         self.assertNotIn('About the home', page.text())
@@ -156,7 +200,7 @@ class Listing(unittest.TestCase):
         self.assertEqual({d.attrs['id'] for d in page.all('dialog')}, {'all-photos', 'photo-viewer', 'property-details'})
 
     def test_property_details_text_links_from_facts_heading(self):
-        page = Page('index.html').root
+        page = self.page_root('index.html')
         summary = next(s for s in page.all('section') if s.cls('listing-summary'))
         self.assertEqual(len(summary.all('h2')), 1, 'Facts bar needs property details heading')
         heading = summary.all('h2')[0]
@@ -170,7 +214,7 @@ class Listing(unittest.TestCase):
         self.assertEqual(page.all('h2')[0], heading)
 
     def test_gallery_order_captions_and_disclosures(self):
-        page = Page('gallery.html').root
+        page = self.page_root('gallery.html')
         figures = [f for f in page.all('figure') if 'data-position' in f.attrs]
         self.assertEqual(len(figures), 65)
         intro = next(d for d in page.all('div') if d.cls('gallery-intro'))
@@ -207,14 +251,14 @@ class Listing(unittest.TestCase):
             '3edbb69bf843e13a158060562bbd64637a16618ee3b1ed3afd45c4040b5fe6db',
             '9e802289f86d1a69261f1eb50fbf75527765e0ff6e010e5182aed35370db2fb5',
         ]
-        home = Page('index.html').root
+        home = self.page_root('index.html')
         stories = [s for s in home.all('section') if s.cls('story')]
         self.assertIn('View all 65 photos', home.text())
         self.assertIn('All 65 photos', home.text())
         self.assertIn('Full listing and all 65 photos', home.text())
-        photos = json.loads((ROOT / 'assets/listing/manifest.json').read_text())['photos']
+        photos = self._manifest['photos']
         for file in ('index.html', 'gallery.html'):
-            grid = next(d for d in Page(file).root.all('div') if d.cls('gallery-grid'))
+            grid = next(d for d in self.page_root(file).all('div') if d.cls('gallery-grid'))
             self.assertEqual([int(f.attrs['data-position']) for f in grid.all('figure')], REMAINING)
             for ordinal, figure in enumerate(grid.all('figure'), 1):
                 number = next(s for s in figure.all('span') if s.cls('photo-number'))
@@ -246,7 +290,7 @@ class Listing(unittest.TestCase):
         listing = [r for r in sources if r['source'].startswith('listing info/pics/')]
         self.assertEqual([r['source'] for r in listing], [f'listing info/pics/{n}.jpg' for n in range(1, 78)])
         self.assertEqual(len(sources), 82)
-        photos = json.loads((ROOT / 'assets/listing/manifest.json').read_text())['photos']
+        photos = self._manifest['photos']
         self.assertEqual(hashlib.sha256(json.dumps([before_redfin(p) for p in photos[:38]], sort_keys=True).encode()).hexdigest(),
                          COVERAGE['baseline_photos_sha256'], 'All original 38 records must remain unchanged')
         additions = [r for r in sources if r['status'] == 'add']
@@ -260,9 +304,9 @@ class Listing(unittest.TestCase):
                 self.assertTrue(row['matches'])
             if row['source'] in [f'listing info/pics/{n}.jpg' for n in range(62, 66)]:
                 self.assertEqual(row['status'], 'omitted', 'Owner excludes older basement photographs')
-        stories = [s for s in Page('index.html').root.all('section') if s.cls('story')]
+        stories = [s for s in self.page_root('index.html').all('section') if s.cls('story')]
         for file in ('index.html', 'gallery.html'):
-            grid = next(d for d in Page(file).root.all('div') if d.cls('gallery-grid'))
+            grid = next(d for d in self.page_root(file).all('div') if d.cls('gallery-grid'))
             figures = grid.all('figure')
             self.assertEqual([int(f.attrs['data-position']) for f in figures], REMAINING)
             for row in additions:
@@ -295,19 +339,20 @@ class Listing(unittest.TestCase):
 
     def test_public_navigation_and_listing_snapshot(self):
         for file in ('index.html', 'gallery.html'):
-            page = Page(file).root
+            page = self.page_root(file)
+            raw = self.html(file)
             self.assertFalse(page.all('nav'), 'Redundant Home / Photos navigation removed')
             header = page.all('header')[0]
             self.assertIn('323 Colonial Dr', header.text())
             self.assertIn('Berkeley Springs, WV 25411', header.text())
-            self.assertNotIn('redfin', (ROOT / file).read_text().lower())
-            self.assertNotRegex((ROOT / file).read_text(), r'floorplans\.html|brochure\.html|sale-prep\.html|brightmls\.com|soldvawv\.com|plan-main|plan-second|paint-colors')
-        text = Page('index.html').root.text()
+            self.assertNotIn('redfin', raw.lower())
+            self.assertNotRegex(raw, r'floorplans\.html|brochure\.html|sale-prep\.html|brightmls\.com|soldvawv\.com|plan-main|plan-second|paint-colors')
+        text = self.page_root('index.html').text()
         for fact in ['$519,000', '2,081', '2.90', '2008', 'December 12, 2026', 'WVMO2008198', '2 full', '1 half']:
             self.assertIn(fact, text)
 
     def test_square_footage_without_grade_qualifier(self):
-        page = Page('index.html').root
+        page = self.page_root('index.html')
         facts = next(p for p in page.all('p') if p.cls('quick-facts'))
         self.assertEqual([s.text() for s in facts.all('span')][2], '2,081 sq ft')
         details = next(dl for dl in page.all('dl') if dl.cls('detail-grid'))
@@ -318,7 +363,7 @@ class Listing(unittest.TestCase):
         self.assertNotRegex(page.text().lower(), r'above[\s-]+grade')
 
     def test_compact_facts_grouping(self):
-        page = Page('index.html').root
+        page = self.page_root('index.html')
         price = next(h for h in page.all('h2') if h.cls('price'))
         self.assertLess(price.text().index('$519,000'), price.text().index('Property details'))
         actions = next(d for d in page.all('div') if d.cls('summary-actions'))
@@ -341,7 +386,7 @@ class Listing(unittest.TestCase):
 
     def test_brokerage_contacts_removed_after_sale(self):
         for filename in ('index.html', 'gallery.html'):
-            page = Page(filename).root
+            page = self.page_root(filename)
             header = page.all('header')[0]
             self.assertFalse(header.all('details'))
             self.assertFalse([d for d in header.all('div') if d.cls('header-contact') or d.cls('contact-actions')])
@@ -350,14 +395,14 @@ class Listing(unittest.TestCase):
                             'See in person', 'View public listing', 'Email Liz'):
                 self.assertNotIn(removed, page.text())
             self.assertNotRegex(page.text().lower(), r'michelle|283-8640|885-7645|fast response')
-        printed = next(p for p in Page('index.html').root.all('p') if p.cls('print-contact'))
+        printed = next(p for p in self.page_root('index.html').all('p') if p.cls('print-contact'))
         self.assertEqual(printed.parent.tag, 'footer')
         self.assertIn('https://323colonial.github.io/', printed.text())
         self.assertEqual([a.attrs['href'] for a in printed.all('a')], ['https://323colonial.github.io/'])
 
     def test_only_essential_disclosures_remain(self):
         for filename in ('index.html', 'gallery.html'):
-            page = Page(filename).root
+            page = self.page_root(filename)
             text = page.text()
             for removed in ['watermark retained', 'Owner photograph', 'Prior-listing photograph',
                             'Listing photograph', 'snapshot', 'Status does not update',
@@ -372,8 +417,8 @@ class Listing(unittest.TestCase):
 
     def test_real_hot_tub_and_greenhouse_names(self):
         for filename in ('index.html', 'gallery.html'):
-            page = Page(filename).root
-            self.assertNotIn('placeholder', (ROOT / filename).read_text().lower())
+            page = self.page_root(filename)
+            self.assertNotIn('placeholder', self.html(filename).lower())
             for position in (6, 25):
                 figure = next(f for f in page.all('figure') if any(
                     i.attrs.get('src') == f'assets/listing/{position:02}-small.webp' for i in f.all('img')))
@@ -386,7 +431,7 @@ class Listing(unittest.TestCase):
 
     def test_local_links_images_and_fragment_targets_resolve(self):
         for file in ('index.html', 'gallery.html'):
-            page = Page(file).root
+            page = self.page_root(file)
             for tag, attr in [('a', 'href'), ('img', 'src'), ('link', 'href'), ('script', 'src')]:
                 for element in page.all(tag):
                     value = element.attrs.get(attr, '')
@@ -396,9 +441,7 @@ class Listing(unittest.TestCase):
                     target = 'index.html' if url.path == '/' else unquote(url.path).lstrip('/') or file
                     self.assertTrue((ROOT / target).is_file(), f'{file}: {value}')
                     if url.fragment:
-                        ids = {e.attrs['id'] for t in ['main', 'section', 'figure', 'h1', 'h2']
-                               for e in Page(target).root.all(t) if 'id' in e.attrs}
-                        self.assertIn(url.fragment, ids, value)
+                        self.assertIn(url.fragment, self.page_ids(target), value)
             for img in page.all('img'):
                 self.assertTrue(img.attrs.get('alt'))
                 self.assertGreater(int(img.attrs.get('width', 0)), 0)
@@ -417,7 +460,7 @@ class Listing(unittest.TestCase):
             28: (9, 8, 7, 6), 29: (8, 9, 6, 7), 32: (4, 9, 8, 9),
             33: (4, 5, 6, 5),
         }
-        photos = json.loads((ROOT / 'assets/listing/manifest.json').read_text())['photos']
+        photos = self._manifest['photos']
         dimensions = {}
         for photo in photos:
             for d in photo['derivatives']:
@@ -439,7 +482,7 @@ class Listing(unittest.TestCase):
                 self.assertEqual((d['width'], d['height']), tuple(trim['xywh'][2:]))
                 self.assertRegex(trim['retained_rgb_sha256'], r'^[0-9a-f]{64}$')
         for filename in ('index.html', 'gallery.html'):
-            for img in Page(filename).root.all('img'):
+            for img in self.page_root(filename).all('img'):
                 if img.attrs.get('src') not in dimensions:
                     continue
                 self.assertEqual((int(img.attrs['width']), int(img.attrs['height'])), dimensions[img.attrs['src']])
@@ -449,7 +492,7 @@ class Listing(unittest.TestCase):
                         self.assertEqual(int(width[:-1]), dimensions[path][0])
 
     def test_redfin_refresh_matches_and_preserves_every_other_record(self):
-        photos = json.loads((ROOT / 'assets/listing/manifest.json').read_text())['photos']
+        photos = self._manifest['photos']
         matches = {m['position']: m for m in REDFIN['matches']}
         self.assertEqual(len(matches), 26)
         self.assertEqual(len({m['url'] for m in matches.values()}), 26)
@@ -474,9 +517,8 @@ class Listing(unittest.TestCase):
                 self.assertNotIn('margin_trim', d, 'Screenshot trims must not be reapplied to originals')
 
     def test_source_provenance_optimized_derivatives_and_legacy_preserved(self):
-        manifest = ROOT / 'assets/listing/manifest.json'
-        self.assertTrue(manifest.exists(), 'listing provenance manifest missing')
-        data = json.loads(manifest.read_text())
+        self.assertTrue(self._manifest_path.exists(), 'listing provenance manifest missing')
+        data = self._manifest
         self.assertEqual(data['document'], APPROVED['document'])
         self.assertEqual(data['document_sha256'], APPROVED['document_sha256'])
         self.assertEqual(data['approval'], APPROVED['approval'])
@@ -488,17 +530,17 @@ class Listing(unittest.TestCase):
                 self.assertEqual(actual[key], expected[key])
         for actual in data['photos']:
             for derivative in actual['derivatives']:
-                content = (ROOT / derivative['path']).read_bytes()
-                self.assertEqual(hashlib.sha256(content).hexdigest(), derivative['sha256'])
-                self.assertLess(len(content), 500_000)
-                self.assertEqual(content[8:12], b'WEBP')
+                digest, size, header = self.file_info(derivative['path'])
+                self.assertEqual(digest, derivative['sha256'])
+                self.assertLess(size, 500_000)
+                self.assertEqual(header, b'WEBP')
         # colonial-yec retires these routes; keep the original approval record intact.
         retired = {'brochure.html', 'floorplans.html', 'sale-prep.html', 'styles.css'}
         for filename, expected in APPROVED['preserved_sha256'].items():
             if filename in retired:
                 self.assertFalse((ROOT / filename).exists(), filename)
             else:
-                self.assertEqual(hashlib.sha256((ROOT / filename).read_bytes()).hexdigest(), expected, filename)
+                self.assertEqual(self.file_info(filename)[0], expected, filename)
 
 
 if __name__ == '__main__':

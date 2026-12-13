@@ -1,9 +1,12 @@
 import { test, expect } from 'playwright/test';
+import { blockExternalRequests } from './helpers/playwright.mjs';
+
+test.beforeEach(async ({ context, baseURL }) => {
+  await blockExternalRequests(context, baseURL);
+});
 
 for (const width of [1440, 390]) for (const route of ['/', '/?variant=singlehero']) {
-  test(`${route} image hover preserves keyboard focus at ${width}px`, async ({ page, context, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL
-      ? route.continue() : route.abort());
+  test(`${route} image hover preserves keyboard focus at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1040 });
     async function checkImage(link) {
       await link.hover();
@@ -41,9 +44,7 @@ for (const width of [1440, 390]) for (const route of ['/', '/?variant=singlehero
 }
 
 for (const width of [1440, 390]) {
-  test(`following narrative pane stays fixed before scroll handlers run at ${width}px`, async ({ page, context, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL
-      ? route.continue() : route.abort());
+  test(`following narrative pane stays fixed before scroll handlers run at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1040 });
     await page.goto('/');
     await expect(page.locator('.visitor-panes > figure')).toHaveCount(3);
@@ -87,41 +88,43 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('seasonal startup measurement waits for pending frames', async ({ page, context, baseURL }) => {
-  let release;
-  const pending = new Promise(resolve => { release = resolve; });
-  await context.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== baseURL) return route.abort();
-    if (url.pathname.includes('/fixtures/seasons/') && url.pathname.endsWith('.webp')) await pending;
-    await route.continue();
-  });
-  try {
-    await page.goto('/tests/seasonal-runtime.html');
-    const results = page.locator('#results');
-    await expect(results).toContainText('PASS: dial follows shared phase');
-    expect(await page.frames()[1].evaluate(() => seasonalClock.state().running)).toBe(false);
-    await expect(results).not.toContainText('FAIL: hero starts');
-    release();
-    await expect(results).toContainText('PASS: hero starts with a few frames');
-  } finally {
-    release();
-  }
-});
+const FIXTURES = [
+  'hero-layout', 'media-layout', 'buyer-quality',
+  'narrative-scroll', 'print-layout', 'rendering-layout', 'gallery-viewer',
+  'resize-reading', 'seasonal-runtime', 'buyer-audit', 'buyer-harden',
+  'buyer-typography', 'property-details', 'listing-fallbacks',
+];
 
-for (const fixture of ['narrative-scroll', 'print-layout', 'rendering-layout', 'gallery-viewer', 'resize-reading', 'seasonal-runtime', 'buyer-audit', 'buyer-harden', 'buyer-typography', 'property-details', 'listing-fallbacks']) {
-  test(fixture, async ({ page, context, baseURL }, testInfo) => {
-    // Buyer pages contain analytics tags; nothing may leave this isolated origin.
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL
-      ? route.continue() : route.abort());
+for (const fixture of FIXTURES) {
+  test(fixture, async ({ page, context }, testInfo) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(`/tests/${fixture}.html`);
-    if (fixture === 'print-layout') {
-      await expect(page.locator('#results')).toContainText('Ready: switch to print media');
-      await page.emulateMedia({ media: 'print' });
+    let releaseStartup = null;
+    const gatePattern = '**/tests/fixtures/seasons/**/*.webp';
+    if (fixture === 'seasonal-runtime') {
+      const pending = new Promise(resolve => { releaseStartup = resolve; });
+      await context.route(gatePattern, async route => {
+        await pending;
+        await route.continue().catch(() => {});
+      });
     }
     try {
+      await page.goto(`/tests/${fixture}.html`);
+      if (fixture === 'seasonal-runtime') {
+        // Verify startup measurement waits for pending frames before letting the full suite finish.
+        const results = page.locator('#results');
+        await expect(results).toContainText('PASS: dial follows shared phase');
+        expect(await page.locator('iframe').contentFrame().locator('body').evaluate(() => window.seasonalClock.state().running)).toBe(false);
+        await expect(results).not.toContainText('FAIL: hero starts');
+        releaseStartup();
+        releaseStartup = null;
+        await context.unroute(gatePattern);
+        await expect(results).toContainText('PASS: hero starts with a few frames');
+      }
+      if (fixture === 'print-layout') {
+        await expect(page.locator('#results')).toContainText('Ready: switch to print media');
+        await page.emulateMedia({ media: 'print' });
+      }
       await expect(page).toHaveTitle(/^(PASS|FAIL):/, { timeout: 170_000 });
       const results = await page.locator('#results').innerText();
       console.log(results);
@@ -131,6 +134,7 @@ for (const fixture of ['narrative-scroll', 'print-layout', 'rendering-layout', '
       // The details fixture disables ResizeObserver; listing and visitor initialization both fail.
       expect(errors).toEqual(fixture === 'property-details' ? Array(2).fill('ResizeObserver is not a constructor') : []);
     } finally {
+      if (releaseStartup) releaseStartup();
       await testInfo.attach('fixture-results', {
         body: await page.locator('#results').innerText(), contentType: 'text/plain',
       });

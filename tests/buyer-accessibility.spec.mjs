@@ -1,9 +1,10 @@
 import { test, expect } from 'playwright/test';
+import { blockExternalRequests } from './helpers/playwright.mjs';
 
 // Focused browser/AX regressions, not a screen-reader or WCAG certification.
+test.describe('keyboard order, landmarks, and contrast', () => {
 test.beforeEach(async ({ context, baseURL }) => {
-  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL
-    ? route.continue() : route.abort());
+  await blockExternalRequests(context, baseURL);
 });
 
 for (const route of ['/', '/gallery.html']) {
@@ -45,14 +46,15 @@ for (const route of ['/', '/gallery.html']) {
         // Native dialog may send focus to browser chrome, but never to background controls.
         expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest('dialog[open]'))).toBe(true);
       }
-      await page.evaluate(() => { window.closedDialog = new Promise(resolve => document.querySelector('#property-details').addEventListener('close', resolve, { once: true })); });
+      await page.evaluate(() => { window.closedDialog = false; document.querySelector('#property-details').addEventListener('close', () => { window.closedDialog = true; }, { once: true }); });
       await page.keyboard.press('Escape');
-      await page.evaluate(() => window.closedDialog.then(() => true));
+      await expect.poll(() => page.evaluate(() => window.closedDialog)).toBe(true);
       await expect(details).toBeFocused();
       await page.keyboard.press('Enter');
-      await page.evaluate(() => { window.closedDialog = new Promise(resolve => document.querySelector('#property-details').addEventListener('close', resolve, { once: true })); });
+      await page.evaluate(() => { window.closedDialog = false; document.querySelector('#property-details').addEventListener('close', () => { window.closedDialog = true; }, { once: true }); });
       await page.getByRole('button', { name: 'Close details' }).press('Enter');
-      await page.evaluate(() => window.closedDialog.then(() => true));
+      await expect.poll(() => page.evaluate(() => window.closedDialog)).toBe(true);
+      await page.evaluate(() => { delete window.closedDialog; });
       await expect(details).toBeFocused();
       await page.getByRole('link', { name: 'View all 65 photos' }).focus();
       await page.keyboard.press('Enter');
@@ -92,10 +94,31 @@ for (const route of ['/', '/gallery.html']) {
   });
 }
 
+test('rendered text colors retain AA contrast on actual solid fields', async ({ page }, testInfo) => {
+  await page.goto('/');
+  const pairs = await page.evaluate(() => {
+    const luminance = color => {
+      const rgb = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(c => c / 255)
+        .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+      return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+    };
+    return [...document.querySelectorAll('.price a, .listing-status, .story-copy .listing-copy, .site-footer')].map(el => {
+      let field = el;
+      while (field && getComputedStyle(field).backgroundColor === 'rgba(0, 0, 0, 0)') field = field.parentElement;
+      if (!field) throw new Error(`Missing opaque background for ${el.textContent.slice(0, 40)}`);
+      const fg = luminance(getComputedStyle(el).color), bg = luminance(getComputedStyle(field).backgroundColor);
+      return { text: el.textContent.slice(0, 40), ratio: (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05) };
+    });
+  });
+  for (const pair of pairs) expect(pair.ratio, pair.text).toBeGreaterThanOrEqual(4.5);
+  await testInfo.attach('contrast', { body: JSON.stringify(pairs, null, 2), contentType: 'application/json' });
+});
+});
+
 for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390, 844, true, false], [320, 740, true, false], [320, 256, true, false], [844, 390, true, false], [320, 640, true, true]]) {
   test(`compact target geometry ${width}x${height} touch=${touch} text200=${enlarge}`, async ({ browser, baseURL }, testInfo) => {
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, baseURL });
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     const page = await context.newPage();
     try {
       await page.goto('/');
@@ -167,22 +190,3 @@ for (const [width, height, touch, enlarge] of [[1440, 1000, false, false], [390,
     } finally { await context.close(); }
   });
 }
-
-test('rendered text colors retain AA contrast on actual solid fields', async ({ page }, testInfo) => {
-  await page.goto('/');
-  const pairs = await page.evaluate(() => {
-    const luminance = color => {
-      const rgb = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(c => c / 255)
-        .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
-      return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
-    };
-    return [...document.querySelectorAll('.price a, .listing-status, .story-copy .listing-copy, .site-footer')].map(el => {
-      let field = el;
-      while (getComputedStyle(field).backgroundColor === 'rgba(0, 0, 0, 0)') field = field.parentElement;
-      const fg = luminance(getComputedStyle(el).color), bg = luminance(getComputedStyle(field).backgroundColor);
-      return { text: el.textContent.slice(0, 40), ratio: (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05) };
-    });
-  });
-  for (const pair of pairs) expect(pair.ratio, pair.text).toBeGreaterThanOrEqual(4.5);
-  await testInfo.attach('contrast', { body: JSON.stringify(pairs, null, 2), contentType: 'application/json' });
-});

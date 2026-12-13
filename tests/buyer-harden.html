@@ -6,14 +6,10 @@
 <pre id="results">Running…</pre>
 <iframe title="Buyer page under test" style="width:390px;height:844px;border:0"></iframe>
 <script type="module">
+import { createRunner, loadFrame, settle } from './helpers/fixture.mjs';
 const frame = document.querySelector('iframe');
-const results = [];
-const check = (ok, name) => results.push(`${ok ? 'PASS' : 'FAIL'}: ${name}`);
-const settle = win => new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
-const load = async route => {
-  await new Promise(resolve => { frame.onload = resolve; frame.src = `../${route}.html`; });
-  return [frame.contentDocument, frame.contentWindow];
-};
+const { check, finish } = createRunner('buyer hardening');
+const load = route => loadFrame(frame, `../${route}.html`);
 try {
   for (const route of ['index', 'gallery']) {
     for (const [width, height] of [[1440, 1000], [390, 844], [320, 640], [720, 500]]) {
@@ -80,6 +76,5 @@ try {
     check(doc.activeElement === links[0], `${route}: Close restores opener after load failure and rapid navigation`);
   }
 } catch (error) { check(false, error.stack); }
-document.querySelector('#results').textContent = results.join('\n');
-document.title = results.some(row => row.startsWith('FAIL')) ? 'FAIL: buyer hardening' : 'PASS: buyer hardening';
+finish();
 </script>

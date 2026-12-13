@@ -1,4 +1,5 @@
 import { test, expect } from 'playwright/test';
+import { attachErrorGuards, blockExternalRequests } from './helpers/playwright.mjs';
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800 },
@@ -28,19 +29,8 @@ const SHOW_TARGETS = [
   },
 ];
 
-function attachErrorGuards(page) {
-  const consoleErrors = [];
-  const pageErrors = [];
-  page.on('console', msg => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
-  });
-  page.on('pageerror', err => pageErrors.push(err.message));
-  return { consoleErrors, pageErrors };
-}
-
 test.beforeEach(async ({ context, baseURL }) => {
-  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL
-    ? route.continue() : route.abort());
+  await blockExternalRequests(context, baseURL);
 });
 
 test('trigger exists on / and /index.html, and is excluded from /gallery.html', async ({ page }) => {

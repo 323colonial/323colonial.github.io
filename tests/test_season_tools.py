@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 import ast
 import base64
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -15,16 +14,15 @@ import threading
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers.python_loader import ROOT, load_script
+
 TOOLS = ROOT / 'scripts/seasons'
 sys.path.insert(0, str(TOOLS))
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, TOOLS / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(f'scripts/seasons/{name}.py', name)
 
 
 class PilotPaths(unittest.TestCase):

@@ -1,6 +1,5 @@
 """Offline static photo authoring; approval fixtures remain independent."""
 import copy
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -8,17 +7,16 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers.python_loader import ROOT, load_script
+
 SCRIPT = ROOT / 'scripts/build-listing.py'
 
 
 class Authoring(unittest.TestCase):
     def load(self):
         self.assertTrue(SCRIPT.is_file(), 'offline figure generator missing')
-        spec = importlib.util.spec_from_file_location('build_listing', SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+        return load_script('scripts/build-listing.py', 'build_listing')
 
     def test_static_parity_and_idempotence(self):
         build = self.load()

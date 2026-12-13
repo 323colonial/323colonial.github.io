@@ -5,13 +5,11 @@
 <pre id="results">Running…</pre>
 <iframe title="Property details under test" style="width:1440px;height:1000px;border:0"></iframe>
 <script type="module">
+import { createRunner, loadFrame, loadSrcdoc, settle } from './helpers/fixture.mjs';
 const frame = document.querySelector('iframe');
-const results = [];
-const check = (ok, name) => results.push(`${ok ? 'PASS' : 'FAIL'}: ${name}`);
-const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+const { check, finish } = createRunner('property details');
 try {
-  await new Promise(resolve => { frame.onload = resolve; frame.src = '../index.html'; });
-  const doc = frame.contentDocument;
+  const [doc] = await loadFrame(frame, '../index.html');
   const link = doc.querySelector('.price a');
   check(link?.textContent === 'Property details', 'Property details text is the native link in facts heading');
   if (!link) throw new Error('Missing Property details link');
@@ -59,12 +57,7 @@ try {
   await settle();
   check(doc.querySelector('#details').getBoundingClientRect().height === 0, 'leaving details fragment hides duplicate again');
   const source = await fetch('../index.html').then(r => r.text());
-  frame.setAttribute('sandbox', 'allow-same-origin');
-  await new Promise(resolve => {
-    frame.onload = resolve;
-    frame.srcdoc = source.replace('<head>', `<head><base href="${new URL('../', location.href)}">`);
-  });
-  const fallback = frame.contentDocument;
+  const [fallback] = await loadSrcdoc(frame, source, { sandbox: 'allow-same-origin' });
   const anchor = fallback.querySelector('.price a');
   check(anchor.textContent === 'Property details' && anchor.getAttribute('href') === '#details' && !anchor.hasAttribute('aria-haspopup'), 'no-JS Property details remains ordinary details link');
   check(![...fallback.querySelectorAll('a')].some(a => a.textContent.includes('$519,000')), 'no-JS price is not linked');
@@ -74,16 +67,10 @@ try {
     ['unsupported dialog', 'HTMLDialogElement.prototype.showModal = undefined'],
     ['failed listing initialization', 'window.ResizeObserver = undefined']
   ]) {
-    frame.removeAttribute('sandbox');
-    await new Promise(resolve => {
-      frame.onload = resolve;
-      frame.srcdoc = source.replace('<head>', `<head><base href="${new URL('../', location.href)}"><script>${setup}<\/script>`);
-    });
-    const fallback = frame.contentDocument;
+    const [fallback] = await loadSrcdoc(frame, source, { inject: `<script>${setup}<\/script>` });
     check(fallback.querySelector('#details').getBoundingClientRect().height > 0, `${mode}: inline details remain visible`);
     check(!fallback.querySelector('.price a').hasAttribute('aria-haspopup'), `${mode}: ordinary anchor retained`);
   }
 } catch (error) { check(false, error.message); }
-document.querySelector('#results').textContent = results.join('\n');
-document.title = results.some(row => row.startsWith('FAIL')) ? 'FAIL: property details' : 'PASS: property details';
+finish();
 </script>
