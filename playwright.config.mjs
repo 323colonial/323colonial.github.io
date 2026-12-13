@@ -2,7 +2,7 @@ import { defineConfig } from 'playwright/test';
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['buyer-browser.spec.mjs', 'buyer-accessibility.spec.mjs', 'visitor-browser.spec.mjs'],
+  testMatch: ['buyer-browser.spec.mjs', 'buyer-accessibility.spec.mjs', 'visitor-browser.spec.mjs', 'project-story.spec.mjs'],
   workers: 2,
   retries: 0,
   timeout: 180_000,

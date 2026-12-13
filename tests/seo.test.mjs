@@ -77,7 +77,7 @@ test('publish allowlist contains exactly required buyer files, never repository/
     }
   }
   assert.ok(seasons.length > 0);
-  const expected = ['index.html', 'gallery.html', 'listing.css', 'gallery.js', 'listing.js', 'visitor-display.js', 'seasonal-hero.js', manifestPath, ...seasons, ...emailAssets];
+  const expected = ['index.html', 'gallery.html', 'listing.css', 'gallery.js', 'listing.js', 'visitor-display.js', 'project-story.js', 'seasonal-hero.js', manifestPath, ...seasons, ...emailAssets];
   for (let n = 1; n <= 73; n++) {
     if ([40, 62, 63, 68, 69, 70, 71, 72].includes(n)) continue; // colonial-rp8: pruned from the site
     for (const suffix of ['', '-small']) expected.push(`assets/listing/${String(n).padStart(2, '0')}${suffix}.webp`);
