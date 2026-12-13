@@ -25,26 +25,45 @@
   const hero = document.querySelector('.hero-photo');
   const toggle = document.querySelector('#hero-motion');
   if (!hero || !toggle) return;
-  hero.querySelector('a').inert = true;
+  const masthead = document.querySelector('.masthead');
+  const summary = document.querySelector('.listing-summary');
+  const motionAction = toggle.querySelector('.motion-action');
+  const heroLink = hero.querySelector('a');
+  if (heroLink) heroLink.inert = true;
   document.body.classList.add('visitor-requested');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const print = matchMedia('print');
+  const narrow = matchMedia('(max-width: 800px)');
   const connection = navigator.connection;
   const panes = document.createElement('div');
   panes.className = 'visitor-panes';
   let current = [1, 4, 39], step = 0;
   let ready = false, paused = false, busy = false, away = false, printing = false;
   let timer, generation = 0, seasonalHeld = false;
+  let lastSeasonalState = '';
   const pending = new Set();
   const still = () => reduced.matches || connection?.saveData || !Element.prototype.animate;
   const available = () => {
     const box = hero.getBoundingClientRect();
     return !away && !printing && !print.matches && !document.hidden
-      && !document.querySelector('dialog[open]') && box.bottom > document.querySelector('.masthead').offsetHeight && box.top < innerHeight;
+      && !document.querySelector('dialog[open]') && box.bottom > (masthead?.offsetHeight || 0) && box.top < innerHeight;
   };
-  function controls() {
-    if (window.seasonalClock) { window.seasonalClock.refresh(); return; }
-    toggle.querySelector('.motion-action').textContent = paused ? 'Resume' : 'Pause';
+  function controls(refreshPanes = false) {
+    if (window.seasonalClock) {
+      const active = !away && !printing && !still();
+      const stateKey = `${paused}:${active}:${ready}`;
+      if (refreshPanes) {
+        lastSeasonalState = stateKey;
+        window.seasonalClock.refresh();
+      } else if (stateKey !== lastSeasonalState) {
+        lastSeasonalState = stateKey;
+        if (typeof window.seasonalClock.sync === 'function') window.seasonalClock.sync();
+        else window.seasonalClock.refresh();
+      }
+      return;
+    }
+    const text = paused ? 'Resume' : 'Pause';
+    if (motionAction && motionAction.textContent !== text) motionAction.textContent = text;
     toggle.setAttribute('aria-description', 'Exterior and porch photographs. Two downward photo changes, then a sideways main-photo change.');
     toggle.hidden = Boolean(still() || print.matches || printing || document.querySelector('dialog[open]'));
   }
@@ -55,12 +74,15 @@
     for (const abort of pending) abort();
     busy = false;
   }
-  function size() {
-    const height = ['.masthead', '.listing-summary'].reduce((sum, selector) =>
-      sum + (document.querySelector(selector)?.getBoundingClientRect().height || 0), 0);
+  function applyChrome(height) {
     const chrome = `${height}px`;
     if (panes.dataset.slide && hero.style.getPropertyValue('--visitor-chrome') !== chrome) cancel();
     hero.style.setProperty('--visitor-chrome', chrome);
+  }
+  function size() {
+    const height = (masthead?.getBoundingClientRect().height || 0)
+      + (summary?.getBoundingClientRect().height || 0);
+    applyChrome(height);
   }
   function load(id) {
     // Clone authored metadata, not provenance; generator changes flow through the catalog.
@@ -70,7 +92,7 @@
     const oldImage = link.querySelector('img'), image = new Image();
     figure.removeAttribute('id');
     figure.querySelector('.photo-number')?.remove();
-    const url = link.getAttribute('href');
+    const url = narrow.matches ? oldImage.getAttribute('src') : link.getAttribute('href');
     const frame = document.createElement('div');
     frame.className = 'visitor-image';
     link.replaceWith(frame);
@@ -137,6 +159,7 @@
     timer = null;
     if (!available() || paused || seasonalHeld || (ready && still()) || busy) return;
     busy = true;
+    let panesChanged = false;
     const token = generation;
     const next = ready ? nextPhoto(current, step % 3 === 2 ? 0 : 1) : null;
     try {
@@ -145,6 +168,7 @@
       if (ready && window.seasonalClock) {
         const controller = new AbortController(), abort = () => controller.abort();
         pending.add(abort);
+        panesChanged = true;
         try { await window.seasonalClock.prepare(figures[0], controller.signal); }
         finally { pending.delete(abort); }
         if (token !== generation || !available() || paused || seasonalHeld) return;
@@ -154,15 +178,17 @@
         hero.append(panes);
         document.body.classList.add('visitor-mode');
         ready = true;
+        panesChanged = true;
         size();
       } else {
+        panesChanged = true;
         await slide(figures[0]);
       }
     } catch {
       if (token === generation) { cancel(); paused = true; }
     } finally {
       if (token === generation) busy = false;
-      sync();
+      sync(panesChanged);
     }
   }
   function schedule() {
@@ -171,38 +197,58 @@
     if (!ready) change();
     else timer = setTimeout(change, 8000);
   }
-  function sync() {
+  function sync(refreshPanes = false) {
     schedule();
-    controls();
+    controls(refreshPanes);
   }
   // Seasonal runtime owns the dial; this adapter shares pause/lifecycle without a second seasonal clock.
   window.visitorDisplay = {
     get paused() { return paused; },
     get ready() { return ready; },
     get active() { return !away && !printing && !still(); },
-    resume() { paused = false; },
-    hold(value) { seasonalHeld = value; schedule(); },
+    resume() {
+      if (!paused) return;
+      paused = false;
+      schedule();
+    },
+    hold(value) {
+      if (seasonalHeld === value) return;
+      seasonalHeld = value;
+      schedule();
+    },
   };
   toggle.addEventListener('click', () => {
     if (window.seasonalClock) return;
     paused = !paused; sync();
   });
   hero.addEventListener('focusin', () => { paused = true; sync(); });
-  document.addEventListener('visibilitychange', sync);
-  new MutationObserver(sync).observe(document.body, {subtree: true, attributes: true, attributeFilter: ['open']});
-  const observer = new ResizeObserver(() => { size(); sync(); });
-  for (const selector of ['.masthead', '.listing-summary']) {
-    const element = document.querySelector(selector);
-    if (element) observer.observe(element);
+  document.addEventListener('visibilitychange', () => sync());
+  new MutationObserver(() => sync()).observe(document.body, {subtree: true, attributes: true, attributeFilter: ['open']});
+  if (window.listingRuntime?.onChromeResize) {
+    applyChrome(window.listingRuntime.getChromeHeight());
+    window.listingRuntime.onChromeResize(height => { applyChrome(height); sync(); });
+  } else {
+    const observer = new ResizeObserver(() => { size(); sync(); });
+    if (masthead) observer.observe(masthead);
+    if (summary) observer.observe(summary);
   }
-  addEventListener('scroll', sync, {passive: true});
+  let scrollPending = false;
+  addEventListener('scroll', () => {
+    if (!scrollPending) {
+      scrollPending = true;
+      requestAnimationFrame(() => { scrollPending = false; sync(); });
+    }
+  }, {passive: true});
   addEventListener('resize', () => { cancel(); size(); sync(); });
   addEventListener('pagehide', () => { away = true; sync(); });
   addEventListener('pageshow', () => { away = false; sync(); });
   addEventListener('beforeprint', () => { printing = true; sync(); });
   addEventListener('afterprint', () => { printing = false; sync(); });
-  reduced.addEventListener('change', sync);
-  print.addEventListener('change', sync);
-  connection?.addEventListener?.('change', sync);
+  reduced.addEventListener('change', () => {
+    if (!reduced.matches) paused = true;
+    sync();
+  });
+  print.addEventListener('change', () => sync());
+  connection?.addEventListener?.('change', () => sync());
   sync();
 })();

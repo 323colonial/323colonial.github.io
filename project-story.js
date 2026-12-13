@@ -9,53 +9,78 @@
   dialog.id = 'project-story';
   dialog.className = 'project-story-dialog';
   dialog.setAttribute('aria-labelledby', 'project-story-title');
+  document.body.append(dialog);
 
-  const chartSvg = `
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const toggle = document.querySelector('#hero-motion');
+
+  const TRAFFIC_DATA = [
+    { day: 'Oct 6', browsers: 25, visits: 25 },
+    { day: 'Oct 7', browsers: 565, visits: 630 },
+    { day: 'Oct 8', browsers: 160, visits: 170 },
+    { day: 'Oct 9', browsers: 60, visits: 63 },
+  ];
+
+  function buildChartSvg() {
+    const baseY = 206, scale = 180 / 700, fmt = n => Number(n.toFixed(1));
+    const grid = [];
+    for (let v = 700; v >= 0; v -= 100) {
+      const y = fmt(baseY - v * scale);
+      const stroke = v === 0 ? 'var(--ink)' : 'var(--rule)';
+      grid.push(`<line x1="44" y1="${y}" x2="504" y2="${y}" stroke="${stroke}" stroke-width="1"/>`);
+    }
+    const labels = [];
+    for (let v = 700; v >= 0; v -= 100) {
+      const y = fmt(baseY - v * scale + 4);
+      labels.push(`<text x="36" y="${y}" text-anchor="end" font-size="13" fill="var(--muted)">${v}</text>`);
+    }
+    const groups = TRAFFIC_DATA.map(({ day, browsers, visits }, i) => {
+      const x0 = 62.5 + i * 115, x1 = x0 + 44;
+      const h0 = fmt(browsers * scale), y0 = fmt(baseY - h0);
+      const h1 = fmt(visits * scale), y1 = fmt(baseY - h1);
+      return `
+      <rect x="${x0}" y="${y0}" width="34" height="${h0}" fill="var(--mahogany)"/>
+      <rect x="${x1}" y="${y1}" width="34" height="${h1}" fill="var(--debonair)" stroke="var(--ink)" stroke-width="1"/>
+      <text x="${x0 + 17}" y="${Math.round(y0 - 8)}" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~${browsers}</text>
+      <text x="${x1 + 17}" y="${Math.round(y1 - 8)}" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~${visits}</text>
+      <text x="${x0 + 39}" y="232" text-anchor="middle" font-size="14" fill="var(--ink)">${day}</text>`;
+    });
+    return `
     <svg class="story-chart-svg" viewBox="0 0 520 250" role="img" aria-label="Grouped bar chart of launch-week traffic from October 6 to October 9: October 6 had about 25 distinct browsers and 25 visits; October 7 had about 565 browsers and 630 visits; October 8 had about 160 browsers and 170 visits; October 9 had about 60 browsers and 63 visits.">
-      <line x1="44" y1="26" x2="504" y2="26" stroke="var(--rule)" stroke-width="1"/>
-      <line x1="44" y1="51.7" x2="504" y2="51.7" stroke="var(--rule)" stroke-width="1"/>
-      <line x1="44" y1="77.4" x2="504" y2="77.4" stroke="var(--rule)" stroke-width="1"/>
-      <line x1="44" y1="103.1" x2="504" y2="103.1" stroke="var(--rule)" stroke-width="1"/>
-      <line x1="44" y1="128.9" x2="504" y2="128.9" stroke="var(--rule)" stroke-width="1"/>
-      <line x1="44" y1="154.6" x2="504" y2="154.6" stroke="var(--rule)" stroke-width="1"/>
-      <line x1="44" y1="180.3" x2="504" y2="180.3" stroke="var(--rule)" stroke-width="1"/>
-      <line x1="44" y1="206" x2="504" y2="206" stroke="var(--ink)" stroke-width="1"/>
-
-      <text x="36" y="30" text-anchor="end" font-size="13" fill="var(--muted)">700</text>
-      <text x="36" y="55.7" text-anchor="end" font-size="13" fill="var(--muted)">600</text>
-      <text x="36" y="81.4" text-anchor="end" font-size="13" fill="var(--muted)">500</text>
-      <text x="36" y="107.1" text-anchor="end" font-size="13" fill="var(--muted)">400</text>
-      <text x="36" y="132.9" text-anchor="end" font-size="13" fill="var(--muted)">300</text>
-      <text x="36" y="158.6" text-anchor="end" font-size="13" fill="var(--muted)">200</text>
-      <text x="36" y="184.3" text-anchor="end" font-size="13" fill="var(--muted)">100</text>
-      <text x="36" y="210" text-anchor="end" font-size="13" fill="var(--muted)">0</text>
-
-      <rect x="62.5" y="199.6" width="34" height="6.4" fill="var(--mahogany)"/>
-      <rect x="106.5" y="199.6" width="34" height="6.4" fill="var(--debonair)" stroke="var(--ink)" stroke-width="1"/>
-      <text x="79.5" y="192" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~25</text>
-      <text x="123.5" y="192" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~25</text>
-      <text x="101.5" y="232" text-anchor="middle" font-size="14" fill="var(--ink)">Oct 6</text>
-
-      <rect x="177.5" y="60.7" width="34" height="145.3" fill="var(--mahogany)"/>
-      <rect x="221.5" y="44" width="34" height="162" fill="var(--debonair)" stroke="var(--ink)" stroke-width="1"/>
-      <text x="194.5" y="53" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~565</text>
-      <text x="238.5" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~630</text>
-      <text x="216.5" y="232" text-anchor="middle" font-size="14" fill="var(--ink)">Oct 7</text>
-
-      <rect x="292.5" y="164.9" width="34" height="41.1" fill="var(--mahogany)"/>
-      <rect x="336.5" y="162.3" width="34" height="43.7" fill="var(--debonair)" stroke="var(--ink)" stroke-width="1"/>
-      <text x="309.5" y="157" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~160</text>
-      <text x="353.5" y="154" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~170</text>
-      <text x="331.5" y="232" text-anchor="middle" font-size="14" fill="var(--ink)">Oct 8</text>
-
-      <rect x="407.5" y="190.6" width="34" height="15.4" fill="var(--mahogany)"/>
-      <rect x="451.5" y="189.8" width="34" height="16.2" fill="var(--debonair)" stroke="var(--ink)" stroke-width="1"/>
-      <text x="424.5" y="183" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~60</text>
-      <text x="468.5" y="182" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">~63</text>
-      <text x="446.5" y="232" text-anchor="middle" font-size="14" fill="var(--ink)">Oct 9</text>
+      ${grid.join('\n      ')}
+      ${labels.join('\n      ')}
+      ${groups.join('\n')}
     </svg>`;
+  }
 
-  dialog.innerHTML = `
+  let mounted = false;
+  let bodyEl, restoreBar, restoreLabel, restoreBtn, dismissBtn;
+  let state = 'closed';
+  let savedScrollTop = 0;
+  let wasPausedBeforeStory = false;
+  let tempSeeked = false;
+  let programmaticToggle = false;
+  let pendingRaf = 0;
+  let backdropDown = false;
+
+  function cancelRaf() {
+    if (!pendingRaf) return;
+    cancelAnimationFrame(pendingRaf);
+    pendingRaf = 0;
+  }
+
+  function scheduleRaf(fn) {
+    cancelRaf();
+    pendingRaf = requestAnimationFrame(() => {
+      pendingRaf = 0;
+      fn();
+    });
+  }
+
+  function ensureMounted() {
+    if (mounted) return;
+    mounted = true;
+    dialog.innerHTML = `
     <div class="story-popout-bar">
       <span class="story-popout-kicker">Behind the build</span>
       <button type="button" id="story-popout-close" autofocus aria-label="Close story and return to listing">Close</button>
@@ -87,7 +112,7 @@
             <p id="story-chart-title" class="story-chart-title">Launch-week site traffic (Oct 6–9)</p>
             <div class="story-chart-legend" aria-hidden="true"><span><i class="swatch-browsers"></i>Distinct browsers</span><span><i class="swatch-visits"></i>Total visits</span></div>
           </div>
-          ${chartSvg}
+          ${buildChartSvg()}
           <figcaption class="story-chart-caption">Distinct browsers and total visits per day during launch week (Oct 7 email outreach peak).</figcaption>
         </figure>
         <p>The analytics chart from launch week shows that decay curve in miniature: roughly 565 distinct browsers on October 7 when the emails went out, dropping to ~160 on October 8 and ~60 on October 9.</p>
@@ -172,119 +197,106 @@
       </div>
     </div>`;
 
-  const restoreBar = document.createElement('div');
-  restoreBar.id = 'story-restore';
-  restoreBar.hidden = true;
-  restoreBar.setAttribute('role', 'region');
-  restoreBar.setAttribute('aria-label', 'Return to project story');
-  restoreBar.innerHTML = `
+    restoreBar = document.createElement('div');
+    restoreBar.id = 'story-restore';
+    restoreBar.hidden = true;
+    restoreBar.setAttribute('role', 'region');
+    restoreBar.setAttribute('aria-label', 'Return to project story');
+    restoreBar.innerHTML = `
     <span id="story-restore-label"></span>
     <div id="story-restore-actions">
       <button type="button" id="story-restore-btn">Return to story</button>
       <button type="button" id="story-restore-dismiss" aria-label="Dismiss story return bar" title="Dismiss"><span aria-hidden="true">×</span></button>
     </div>`;
+    document.body.append(restoreBar);
 
-  document.body.append(dialog, restoreBar);
+    bodyEl = dialog.querySelector('.story-popout-body');
+    restoreLabel = restoreBar.querySelector('#story-restore-label');
+    restoreBtn = restoreBar.querySelector('#story-restore-btn');
+    dismissBtn = restoreBar.querySelector('#story-restore-dismiss');
 
-  const bodyEl = dialog.querySelector('.story-popout-body');
-  const restoreLabel = restoreBar.querySelector('#story-restore-label');
-  const restoreBtn = restoreBar.querySelector('#story-restore-btn');
-  const dismissBtn = restoreBar.querySelector('#story-restore-dismiss');
-  const toggle = document.querySelector('#hero-motion');
+    restoreBtn.addEventListener('click', () => {
+      openDialog(savedScrollTop);
+    });
 
-  let state = 'closed';
-  let savedScrollTop = 0;
-  let wasPausedBeforeStory = false;
-  let tempSeeked = false;
-  let programmaticToggle = false;
+    dismissBtn.addEventListener('click', () => {
+      cancelRaf();
+      restoreBar.hidden = true;
+      savedScrollTop = 0;
+      state = 'closed';
+      resumeFromTempSeeked();
+      trigger.focus({ preventScroll: true });
+    });
+  }
 
   toggle?.addEventListener('click', () => {
-    if (!programmaticToggle) tempSeeked = false;
+    if (!programmaticToggle) {
+      cancelRaf();
+      tempSeeked = false;
+    }
   });
 
-  function resumeFromTempSeeked() {
-    if (!tempSeeked) return;
-    tempSeeked = false;
-    if (
-      !wasPausedBeforeStory &&
-      window.seasonalClock?.state().paused &&
-      toggle &&
-      !toggle.hidden &&
-      !matchMedia('(prefers-reduced-motion: reduce)').matches &&
-      !navigator.connection?.saveData
-    ) {
+  function resumePlayback() {
+    if (reducedMotion.matches || navigator.connection?.saveData) return;
+    const clock = window.seasonalClock;
+    if (clock) {
+      const clockState = clock.state();
+      if (clockState.paused || clockState.stalled || window.visitorDisplay?.paused) {
+        clock.resume();
+      }
+      return;
+    }
+    if (window.visitorDisplay?.paused && toggle && !toggle.hidden) {
       programmaticToggle = true;
       toggle.click();
       programmaticToggle = false;
     }
   }
 
-  function scrollToStoryPhoto(storyIndex, photoPosition, { preferCopyOnMobile = false } = {}) {
-    const story = document.querySelectorAll('.story')[storyIndex];
-    if (!story) return;
-    const figures = [...story.querySelectorAll('.story-photos figure')];
-    const photoIdx = figures.findIndex(f => Number(f.dataset.position) === photoPosition);
-    if (photoIdx < 0) return;
+  function resumeFromTempSeeked() {
+    if (!tempSeeked) return;
+    tempSeeked = false;
+    if (!wasPausedBeforeStory) resumePlayback();
+  }
 
-    const img = figures[photoIdx].querySelector('img');
-    if (img) img.loading = 'eager';
-
-    if (story.classList.contains('is-scrolling')) {
-      const slot = story.parentElement;
-      const travel = parseFloat(slot.style.getPropertyValue('--preview-travel')) || 0;
-      const storyTop = slot.offsetTop + travel;
-      const narrow = matchMedia('(max-width: 800px)').matches;
-      const cs = getComputedStyle(story);
-      const borderHeight = parseFloat(cs.getPropertyValue('--border-lines')) * parseFloat(cs.lineHeight) || 0;
-      const paddingTop = parseFloat(cs.paddingTop) || 0;
-      const copyHeight = story.querySelector('.story-copy')?.getBoundingClientRect().height || 0;
-      const offset = paddingTop + borderHeight + (narrow ? copyHeight + 28 : 0);
-      const stickyEl = story.querySelector(narrow ? '.story-photos' : '.story-stage');
-      const stickyTop = parseFloat(getComputedStyle(stickyEl).top) || 0;
-      const step = Math.max(240, innerHeight * 0.5);
-      const targetTop = preferCopyOnMobile && narrow
-        ? Math.max(0, storyTop + paddingTop + borderHeight - (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 24) + 8)
-        : Math.max(0, storyTop + offset - stickyTop + photoIdx * step + 4);
-      window.scrollTo({ top: targetTop, behavior: 'instant' });
-      window.updatePhotos?.();
-    } else {
-      figures[photoIdx].scrollIntoView({ behavior: 'instant', block: 'center' });
+  function scrollToStoryPhoto(storyIndex, photoPosition, options = {}) {
+    if (window.listingRuntime?.scrollToPhoto) {
+      window.listingRuntime.scrollToPhoto(storyIndex, photoPosition, options);
+      return;
     }
+    const story = document.querySelectorAll('.story')[storyIndex];
+    const figure = [...(story?.querySelectorAll('.story-photos figure') || [])]
+      .find(f => Number(f.dataset.position) === photoPosition);
+    if (!figure) return;
+    const img = figure.querySelector('img');
+    if (img) img.loading = 'eager';
+    figure.scrollIntoView({ behavior: 'instant', block: 'center' });
   }
 
   function steerTo(target) {
+    cancelRaf();
     switch (target) {
       case 'firepit-path':
         scrollToStoryPhoto(2, 67);
         break;
-      case 'seasonal-loop': {
+      case 'seasonal-loop':
         window.scrollTo({ top: 0, behavior: 'instant' });
-        window.updatePhotos?.();
+        (window.listingRuntime?.updatePhotos || window.updatePhotos)?.();
         tempSeeked = false;
-        const resumeLoop = () => {
-          if (matchMedia('(prefers-reduced-motion: reduce)').matches || navigator.connection?.saveData) return;
-          const isPaused = Boolean(window.seasonalClock?.state().paused || window.visitorDisplay?.paused);
-          if (isPaused && toggle && !toggle.hidden) {
-            programmaticToggle = true;
-            toggle.click();
-            programmaticToggle = false;
-          }
-        };
-        resumeLoop();
-        requestAnimationFrame(resumeLoop);
+        resumePlayback();
+        scheduleRaf(resumePlayback);
         break;
-      }
       case 'great-room-dusk':
         scrollToStoryPhoto(1, 2);
         tempSeeked = true;
         window.seasonalClock?.seek(6, 0);
-        requestAnimationFrame(() => window.seasonalClock?.seek(6, 0));
+        scheduleRaf(() => { if (tempSeeked) window.seasonalClock?.seek(6, 0); });
         break;
       case 'hot-tub-winter':
         scrollToStoryPhoto(2, 6);
         tempSeeked = true;
         window.seasonalClock?.seek(8, 0);
-        requestAnimationFrame(() => window.seasonalClock?.seek(8, 0));
+        scheduleRaf(() => { if (tempSeeked) window.seasonalClock?.seek(8, 0); });
         break;
       case 'narrative-scroll':
         scrollToStoryPhoto(0, 39, { preferCopyOnMobile: true });
@@ -295,11 +307,13 @@
   }
 
   function openDialog(scrollTop) {
+    ensureMounted();
+    cancelRaf();
     restoreBar.hidden = true;
     state = 'open';
     if (!dialog.open) dialog.showModal();
     bodyEl.scrollTop = scrollTop;
-    requestAnimationFrame(() => {
+    scheduleRaf(() => {
       if (state === 'open') bodyEl.scrollTop = scrollTop;
     });
   }
@@ -311,9 +325,14 @@
     openDialog(savedScrollTop);
   });
 
+  dialog.addEventListener('pointerdown', event => {
+    backdropDown = event.target === dialog;
+  });
+
   dialog.addEventListener('click', event => {
-    const showBtn = event.target.closest('.story-show-it');
+    const showBtn = event.target?.closest?.('.story-show-it');
     if (showBtn) {
+      backdropDown = false;
       const target = showBtn.dataset.showTarget;
       const label = showBtn.textContent.trim();
       savedScrollTop = bodyEl.scrollTop;
@@ -325,28 +344,20 @@
       restoreBtn.focus({ preventScroll: true });
       return;
     }
-    if (event.target === dialog || event.target.closest('#story-popout-close, [data-story-close]')) {
+    const isBackdrop = backdropDown && event.target === dialog;
+    backdropDown = false;
+    if (isBackdrop || event.target?.closest?.('#story-popout-close, [data-story-close]')) {
       dialog.close();
     }
   });
 
   dialog.addEventListener('close', () => {
+    backdropDown = false;
     if (state === 'minimized') return;
+    cancelRaf();
     state = 'closed';
     savedScrollTop = 0;
-    restoreBar.hidden = true;
-    resumeFromTempSeeked();
-    trigger.focus({ preventScroll: true });
-  });
-
-  restoreBtn.addEventListener('click', () => {
-    openDialog(savedScrollTop);
-  });
-
-  dismissBtn.addEventListener('click', () => {
-    restoreBar.hidden = true;
-    savedScrollTop = 0;
-    state = 'closed';
+    if (restoreBar) restoreBar.hidden = true;
     resumeFromTempSeeked();
     trigger.focus({ preventScroll: true });
   });

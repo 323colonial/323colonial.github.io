@@ -3,7 +3,9 @@
 import argparse
 from html import escape
 import json
+import os
 from pathlib import Path
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = [n for n in range(1, 74) if n not in {40, 62, 63, 68, 69, 70, 71, 72}]
@@ -40,7 +42,7 @@ def figure(photo, kind, ordinal):
         link = 'id="seasonal-hero" ' + link
     image = large if kind == 'hero' else small
     loading = 'fetchpriority="high"' if kind == 'hero' or (kind == 'gallery' and ordinal == 1) else 'loading="lazy"'
-    if kind != 'hero' and not (grid and ordinal == 1):
+    if kind != 'hero' and not (kind == 'gallery' and ordinal == 1):
         loading += ' decoding="async"'
     number = f'<span class="photo-number">{ordinal} / {len(CATALOG)}</span>' if grid else ''
     return (f'<figure class="media-record"{identity} data-position="{n}"><a {link} '
@@ -79,23 +81,37 @@ def render_page(text, name, photos):
     return text
 
 
+def write_atomic(path, text):
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--root', type=Path, default=ROOT)
     args = parser.parse_args()
-    photos = json.loads((args.root / 'assets/listing/manifest.json').read_text())['photos']
+    photos = json.loads((args.root / 'assets/listing/manifest.json').read_text(encoding='utf-8'))['photos']
     # Validate both outputs before writing either page.
-    outputs = [(args.root / name, render_page((args.root / name).read_text(), name, photos))
-               for name in ('index.html', 'gallery.html')]
-    stale = [path for path, text in outputs if path.read_text() != text]
+    pages = [(args.root / name, name, (args.root / name).read_text(encoding='utf-8'))
+             for name in ('index.html', 'gallery.html')]
+    outputs = [(path, original, render_page(original, name, photos)) for path, name, original in pages]
+    stale = [(path, text) for path, original, text in outputs if original != text]
     if args.check:
         if stale:
-            parser.exit(1, 'Stale photo markup: ' + ', '.join(p.name for p in stale) + '\n')
+            parser.exit(1, 'Stale photo markup: ' + ', '.join(p.name for p, _ in stale) + '\n')
     else:
-        for path, text in outputs:
-            if path in stale:
-                path.write_text(text)
+        for path, text in stale:
+            write_atomic(path, text)
 
 
 if __name__ == '__main__':

@@ -2,10 +2,12 @@
 // Each original <img> stays first in its link and is never altered. Seasonal frames
 // sit in a two-layer stack above it, so every fallback is "remove the stack".
 (() => {
-  const visitor = window.visitorDisplay;
+  const getVisitor = () => window.visitorDisplay;
   const manifestUrl = document.currentScript?.dataset.manifest;
   const toggle = document.querySelector('#hero-motion');
   if (!manifestUrl || !toggle || !Element.prototype.animate || navigator.connection?.saveData) return;
+  const motionAction = toggle.querySelector('.motion-action');
+  const dialHand = toggle.querySelector('.season-hand');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const print = matchMedia('print');
   const narrow = matchMedia('(max-width: 800px)');
@@ -22,7 +24,7 @@
   let paused = false, stalled = false, shown = false, begun = false;
   let holdSince = null, holdTimer = 0;
   let direction = 1, lastY = scrollY, rate = 0, inflight = 0;
-  try { paused = !visitor && sessionStorage.getItem(STORE) === '1'; } catch { /* Storage denied: start playing. */ }
+  try { paused = !getVisitor() && sessionStorage.getItem(STORE) === '1'; } catch { /* Storage denied: start playing. */ }
 
   const now = () => document.timeline.currentTime ?? performance.now();
   const dialogOpen = () => Boolean(document.querySelector('dialog[open]'));
@@ -139,6 +141,7 @@
   // next boundary, nearest photo in the scroll direction, following segment, then
   // photos further away. Never a whole year for its own sake.
   function schedule() {
+    const visitor = getVisitor();
     // Nothing new is requested while the tab is hidden, printing or under a dialog.
     if (document.hidden || dialogOpen() || still() || (visitor && !visitor.active)) return;
     const live = photos.filter(participating), wanted = new Map(), order = [];
@@ -166,8 +169,9 @@
           targets.forEach(p => want(p, at(p, s), s === 0 && d <= 1));
         }
       }
-      if (incoming && !frozen) want(incoming.photo, needs(incoming.photo, seg, elapsed(), true), true);
     }
+    // Prepare detached incoming visitor panes even when all current panes are non-seasonal.
+    if (incoming && !frozen) want(incoming.photo, needs(incoming.photo, seg, elapsed(), true), true);
     for (const p of [...photos, ...(incoming ? [incoming.photo] : [])]) for (const f of p.frames.values()) {
       if (wanted.get(f) || f.img?.isConnected) continue;
       // Still in the fetch window but outside the decoded one: the browser may drop its bitmap.
@@ -205,6 +209,7 @@
     return box.bottom > 0 && box.top < innerHeight && parseFloat(p.figure.style.getPropertyValue('--photo-opacity') || 1) > .05;
   }
   function show(p) {
+    const visitor = getVisitor();
     if (!p.stack) {
       p.stack = document.createElement('span');
       p.stack.className = 'season-stack';
@@ -230,6 +235,7 @@
     photos.forEach(p => { if (p.stack) paint(p); });
   }
   function boundary() {
+    if (startedAt == null) return;
     const end = startedAt + DUR[seg], late = now() - end;
     if (late < 0) { timer = setTimeout(boundary, 1 - late); return; }
     seg = (seg + 1) % S; offset = 0; startedAt = null;
@@ -252,12 +258,26 @@
 
   function sync() {
     if (!M) return;
-    if (reduced.matches) { freeze(); hold(false); photos.forEach(leave); controls(); return; }
+    if (reduced.matches) {
+      freeze();
+      hold(false);
+      if (incoming) incoming.finish(false);
+      photos.forEach(p => {
+        leave(p);
+        for (const f of p.frames.values()) {
+          if (f.state === 'loading') abandon(f);
+        }
+      });
+      controls();
+      return;
+    }
+    const visitor = getVisitor();
     const live = photos.filter(participating);
     photos.forEach(p => { if (p.stack && !live.includes(p)) leave(p); });
     // The stuck photo scrolling away, or its frame arriving, lifts a stall.
     if (stalled && live.every(p => have(p, needs(p, seg, offset, true)))) stalled = false;
-    const want = !paused && !stalled && !visitor?.paused && (!visitor || visitor.active) && !document.hidden && !print.matches && !dialogOpen() && live.length > 0;
+    const canRun = !paused && !stalled && !visitor?.paused && (!visitor || visitor.active) && !document.hidden && !print.matches && !dialogOpen();
+    const want = canRun && live.length > 0;
     const blocked = live.filter(p => !have(p, needs(p, seg, offset, true)));
     if (want && startedAt != null) {
       // Running: a late arrival joins the dissolve in progress at the shared start time.
@@ -280,18 +300,27 @@
     carry = null;
     schedule();
     controls();
-    if (incoming && startedAt != null && have(incoming.photo, needs(incoming.photo, seg, elapsed(), true))) incoming.finish(true);
+    if (incoming) {
+      const req = needs(incoming.photo, seg, elapsed(), true);
+      if (failed(incoming.photo, req)) {
+        incoming.finish(false);
+      } else if ((startedAt != null || (live.length === 0 && canRun)) && have(incoming.photo, req)) {
+        const startClock = live.length === 0 && startedAt == null;
+        incoming.finish(true);
+        if (startClock) sync();
+      }
+    }
   }
 
   // --- Controls -----------------------------------------------------------------
   // The dial shares the photos' finite segment animation, never an independent year.
   let dial = null, dialSegment = -1;
   function controls() {
+    const visitor = getVisitor();
     toggle.hidden = !(shown || stalled || visitor) || still() || dialogOpen() || Boolean(navigator.connection?.saveData);
-    const action = toggle.querySelector('.motion-action');
     const text = paused || stalled || visitor?.paused ? 'Resume' : 'Pause';
     visitor?.hold(paused || stalled);
-    if (action.textContent !== text) action.textContent = text;
+    if (motionAction && motionAction.textContent !== text) motionAction.textContent = text;
     const q = phase(), seasons = ['Summer', 'Fall', 'Winter', 'Spring'];
     const quarter = Math.floor((q % N) / (N / 4));
     const description = `${seasons[quarter]} toward ${seasons[(quarter + 1) % 4].toLowerCase()}.`
@@ -301,13 +330,12 @@
       toggle.title = description;
     }
     if (startedAt != null && !toggle.hidden && dial?.startTime === startedAt && dialSegment === seg) return;
-    const hand = toggle.querySelector('.season-hand');
-    hand.getAnimations().forEach(animation => animation.cancel());
+    dialHand.getAnimations().forEach(animation => animation.cancel());
     dial = null;
     const rotation = phase => `rotate(${phase / N * 360}deg)`;
-    hand.style.transform = rotation(q);
+    dialHand.style.transform = rotation(q);
     if (startedAt != null && !toggle.hidden) {
-      dial = hand.animate({transform: [rotation(KN[seg]), rotation(KN[seg + 1])]},
+      dial = dialHand.animate({transform: [rotation(KN[seg]), rotation(KN[seg + 1])]},
         {duration: DUR[seg], fill: 'both'});
       dial.startTime = startedAt;
       dialSegment = seg;
@@ -326,10 +354,26 @@
     // Only the paused preference survives a visit to the gallery; phase never does.
     try { paused ? sessionStorage.setItem(STORE, '1') : sessionStorage.removeItem(STORE); } catch { /* Preference lasts this page only. */ }
   }
-  toggle.addEventListener('click', () => {
-    if (visitor && !M) return; // Visitor fallback owns the control until the manifest arrives.
+  function resume() {
+    const visitor = getVisitor();
+    if (visitor && !M) return;
     if (stalled) retry();
-    else { paused = !(paused || visitor?.paused); if (!visitor) remember(); }
+    paused = false;
+    if (!visitor) remember();
+    visitor?.resume();
+    sync();
+  }
+  toggle.addEventListener('click', () => {
+    const visitor = getVisitor();
+    if (visitor && !M) return; // Visitor fallback owns the control until the manifest arrives.
+    if (stalled) {
+      retry();
+      paused = false;
+      if (!visitor) remember();
+    } else {
+      paused = !(paused || visitor?.paused);
+      if (!visitor) remember();
+    }
     visitor?.resume();
     sync();
   });
@@ -352,15 +396,20 @@
     }
   }
   function prepare(figure, signal) {
+    const visitor = getVisitor();
     const p = photo(figure, true);
     if (!p || still() || !visitor?.active) return Promise.resolve();
+    if (incoming) incoming.finish(false);
     return new Promise((resolve, reject) => {
+      let settled = false;
       const abort = () => finish(false);
       const timeout = setTimeout(abort, HOLD);
       const finish = ok => {
+        if (settled) return;
+        settled = true;
         signal.removeEventListener('abort', abort);
         clearTimeout(timeout);
-        incoming = null;
+        if (incoming?.photo === p) incoming = null;
         if (ok) {
           // Paint while detached: no original-to-season entrance fade at the cut.
           show(p);
@@ -379,21 +428,30 @@
     });
   }
   function refreshPhotos() {
+    const visitor = getVisitor();
     const figures = [...document.querySelectorAll('.hero-photo figure, .story-photos figure')]
       .filter(figure => !visitor?.ready || !figure.matches('.hero-photo > figure'));
-    for (const p of photos) if (!figures.includes(p.figure)) {
-      release(p);
+    const figureSet = new Set(figures);
+    const byFigure = new Map();
+    for (const p of photos) {
+      if (!figureSet.has(p.figure)) {
+        release(p);
+      } else {
+        byFigure.set(p.figure, p);
+      }
     }
-    photos = photos.filter(p => figures.includes(p.figure));
-    figures.forEach(figure => {
-      if (photos.some(p => p.figure === figure)) return;
-      const p = photo(figure);
-      if (!p) return;
-      photos.push(p);
-      observer.observe(p.link);
-      if (!p.original.complete) p.original.addEventListener('load', sync, {once: true});
-    });
-    photos.sort((a, b) => figures.indexOf(a.figure) - figures.indexOf(b.figure));
+    const nextPhotos = [];
+    for (const figure of figures) {
+      let p = byFigure.get(figure);
+      if (!p) {
+        p = photo(figure);
+        if (!p) continue;
+        observer.observe(p.link);
+        if (!p.original.complete) p.original.addEventListener('load', sync, {once: true});
+      }
+      nextPhotos.push(p);
+    }
+    photos = nextPhotos;
   }
   async function begin() {
     begun = true;
@@ -435,6 +493,8 @@
     window.seasonalClock = {
       prepare,
       refresh() { refreshPhotos(); sync(); },
+      sync,
+      resume,
       state: () => ({segment: seg, elapsed: elapsed(), phase: phase(), running: startedAt != null, paused, stalled,
         holding: holdSince != null, rate, reach: reach(), ahead: ahead(), joined: photos.filter(p => p.stack).map(p => p.position),
         decoded: Object.fromEntries(photos.map(p => [p.position, [...p.frames.values()].filter(f => f.img && f.state === 'ready').length]))}),
